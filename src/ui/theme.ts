@@ -1,0 +1,13 @@
+export const colors = {
+  bg: '#0b0d12',
+  panel: '#151922',
+  panelHi: '#1e2430',
+  text: '#e8ecf3',
+  dim: '#8a93a6',
+  deckA: '#22d3ee',
+  deckB: '#f472b6',
+  cue: '#fbbf24',
+  play: '#4ade80',
+  danger: '#f87171',
+};
+export const deckColor = (id: 'A' | 'B') => (id === 'A' ? colors.deckA : colors.deckB);

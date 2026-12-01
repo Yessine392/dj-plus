@@ -1,0 +1,256 @@
+import type { AudioBuffer, AudioBufferSourceNode, AudioContext, AudioNode, BiquadFilterNode, GainNode } from 'react-native-audio-api';
+import { computeWaveform, detectBpm, toMono } from './analysis';
+
+export type DeckId = 'A' | 'B';
+
+export interface TrackInfo {
+  id: string;
+  title: string;
+  artist?: string;
+  /** file://, content:// or https:// URI the decoder can read. */
+  uri: string;
+  source: 'local' | 'soundcloud';
+  /** Extra headers needed to fetch the audio (e.g. SoundCloud OAuth). */
+  headers?: Record<string, string>;
+  artworkUrl?: string;
+}
+
+export type EqBand = 'low' | 'mid' | 'high';
+
+/** Gain range of an EQ knob in dB. -26 dB is close to a "kill". */
+export const EQ_MIN_DB = -26;
+export const EQ_MAX_DB = 6;
+
+/**
+ * One turntable: decoded buffer + signal chain
+ *   source -> trim -> low shelf -> mid peak -> high shelf -> channel fader -> crossfader gain -> master
+ * AudioBufferSourceNodes are single-use, so a new one is created on every play/seek.
+ */
+export class Deck {
+  readonly id: DeckId;
+  private ctx: AudioContext;
+  private source: AudioBufferSourceNode | null = null;
+  private trim: GainNode;
+  private eq: Record<EqBand, BiquadFilterNode>;
+  private fader: GainNode;
+  /** Controlled by the mixer's crossfader. */
+  readonly xfade: GainNode;
+
+  buffer: AudioBuffer | null = null;
+  track: TrackInfo | null = null;
+  waveform: Float32Array = new Float32Array(0);
+  bpm = 0;
+  firstBeat = 0;
+  cuePoint = 0;
+  rate = 1;
+  keyLock = true;
+
+  private playing = false;
+  /** Track position (s) at the moment `startedAt` was recorded. */
+  private anchorPos = 0;
+  /** ctx.currentTime when playback (re)started or the rate last changed. */
+  private startedAt = 0;
+  private loadToken = 0;
+
+  constructor(id: DeckId, ctx: AudioContext, output: AudioNode) {
+    this.id = id;
+    this.ctx = ctx;
+    this.trim = ctx.createGain();
+    const low = ctx.createBiquadFilter();
+    low.type = 'lowshelf';
+    low.frequency.value = 250;
+    const mid = ctx.createBiquadFilter();
+    mid.type = 'peaking';
+    mid.frequency.value = 1000;
+    mid.Q.value = 0.8;
+    const high = ctx.createBiquadFilter();
+    high.type = 'highshelf';
+    high.frequency.value = 4000;
+    this.eq = { low, mid, high };
+    this.fader = ctx.createGain();
+    this.xfade = ctx.createGain();
+
+    this.trim.connect(low);
+    low.connect(mid);
+    mid.connect(high);
+    high.connect(this.fader);
+    this.fader.connect(this.xfade);
+    this.xfade.connect(output);
+  }
+
+  get isPlaying() {
+    return this.playing;
+  }
+
+  get duration() {
+    return this.buffer?.duration ?? 0;
+  }
+
+  /** Current position in track seconds. */
+  get position(): number {
+    if (!this.playing) return this.anchorPos;
+    const pos = this.anchorPos + (this.ctx.currentTime - this.startedAt) * this.rate;
+    return Math.min(pos, this.duration);
+  }
+
+  /** Effective tempo after the pitch fader. */
+  get currentBpm() {
+    return this.bpm * this.rate;
+  }
+
+  async load(track: TrackInfo): Promise<void> {
+    const token = ++this.loadToken;
+    this.stopSource();
+    this.playing = false;
+    this.anchorPos = 0;
+    const buffer = await this.ctx.decodeAudioData(
+      track.uri,
+      track.headers ? { headers: track.headers } : undefined,
+    );
+    if (token !== this.loadToken) return; // a newer load won
+
+    const channels: Float32Array[] = [];
+    for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
+    const mono = toMono(channels);
+    this.waveform = computeWaveform(mono, 800);
+    const { bpm, firstBeat } = detectBpm(mono, buffer.sampleRate);
+
+    this.buffer = buffer;
+    this.track = track;
+    this.bpm = bpm;
+    this.firstBeat = firstBeat;
+    this.cuePoint = firstBeat;
+    this.anchorPos = firstBeat;
+  }
+
+  play() {
+    if (!this.buffer || this.playing) return;
+    if (this.anchorPos >= this.duration) this.anchorPos = 0;
+    const src = this.ctx.createBufferSource({ pitchCorrection: this.keyLock });
+    src.buffer = this.buffer;
+    src.playbackRate.value = this.rate;
+    src.connect(this.trim);
+    src.onended = () => {
+      if (this.source === src && this.playing && this.position >= this.duration - 0.05) {
+        this.playing = false;
+        this.anchorPos = this.duration;
+        this.source = null;
+      }
+    };
+    src.start(0, this.anchorPos);
+    this.source = src;
+    this.startedAt = this.ctx.currentTime;
+    this.playing = true;
+  }
+
+  pause() {
+    if (!this.playing) return;
+    this.anchorPos = this.position;
+    this.playing = false;
+    this.stopSource();
+  }
+
+  toggle() {
+    if (this.playing) this.pause();
+    else this.play();
+  }
+
+  seek(seconds: number) {
+    const wasPlaying = this.playing;
+    if (wasPlaying) this.pause();
+    this.anchorPos = Math.max(0, Math.min(seconds, this.duration));
+    if (wasPlaying) this.play();
+  }
+
+  /**
+   * CDJ-style cue: when paused, sets the cue point here (snapped to the beat grid);
+   * when playing, jumps back to the cue point and stops.
+   */
+  cue() {
+    if (!this.buffer) return;
+    if (this.playing) {
+      this.pause();
+      this.anchorPos = this.cuePoint;
+    } else if (Math.abs(this.anchorPos - this.cuePoint) < 0.01) {
+      // already sitting on the cue: nothing to do
+    } else {
+      this.cuePoint = this.snapToBeat(this.anchorPos);
+      this.anchorPos = this.cuePoint;
+    }
+  }
+
+  snapToBeat(t: number): number {
+    if (this.bpm <= 0) return t;
+    const beat = 60 / this.bpm;
+    return Math.max(0, this.firstBeat + Math.round((t - this.firstBeat) / beat) * beat);
+  }
+
+  setRate(rate: number) {
+    // Re-anchor so the position stays continuous across the rate change.
+    this.anchorPos = this.position;
+    this.startedAt = this.ctx.currentTime;
+    this.rate = rate;
+    if (this.source) this.source.playbackRate.value = rate;
+  }
+
+  /** Beat-matches this deck to `master`: tempo, then phase. */
+  syncTo(master: Deck) {
+    if (this.bpm <= 0 || master.bpm <= 0) return;
+    let target = master.currentBpm;
+    // Allow half/double-time matching (e.g. 87 vs 174).
+    while (target / this.bpm > 1.5) target /= 2;
+    while (target / this.bpm < 0.67) target *= 2;
+    this.setRate(target / this.bpm);
+    if (this.playing && master.isPlaying) {
+      const mPhase = master.beatPhase();
+      const myPhase = this.beatPhase();
+      let diff = mPhase - myPhase;
+      if (diff > 0.5) diff -= 1;
+      if (diff < -0.5) diff += 1;
+      this.seek(this.position + diff * (60 / this.bpm));
+    }
+  }
+
+  /** Position inside the current beat, 0..1. */
+  beatPhase(): number {
+    if (this.bpm <= 0) return 0;
+    const beat = 60 / this.bpm;
+    const p = ((this.position - this.firstBeat) / beat) % 1;
+    return p < 0 ? p + 1 : p;
+  }
+
+  setEq(band: EqBand, db: number) {
+    this.eq[band].gain.value = Math.max(EQ_MIN_DB, Math.min(EQ_MAX_DB, db));
+  }
+
+  setTrim(gain: number) {
+    this.trim.gain.value = gain;
+  }
+
+  setVolume(v: number) {
+    // Squared for a more natural fader feel.
+    this.fader.gain.value = v * v;
+  }
+
+  setKeyLock(on: boolean) {
+    this.keyLock = on;
+    if (this.playing) {
+      // pitchCorrection is fixed at creation, so rebuild the source.
+      this.pause();
+      this.play();
+    }
+  }
+
+  private stopSource() {
+    if (this.source) {
+      this.source.onended = null;
+      try {
+        this.source.stop();
+      } catch {
+        // already stopped
+      }
+      this.source.disconnect();
+      this.source = null;
+    }
+  }
+}
