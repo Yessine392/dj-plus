@@ -4,9 +4,12 @@ import type { TrackInfo } from '../audio/Deck';
 import { pickLocalTracks } from '../sources/local';
 import * as sc from '../sources/soundcloud';
 import { useApp } from '../store';
+import { PlaylistsTab } from './PlaylistsTab';
 import { colors, deckColor } from '../ui/theme';
 
-type Tab = 'local' | 'soundcloud';
+type Tab = 'local' | 'soundcloud' | 'playlists';
+
+const TAB_LABELS: Record<Tab, string> = { local: 'Mes fichiers', soundcloud: 'SoundCloud', playlists: 'Spotify / Deezer' };
 
 export function LibraryScreen() {
   const target = useApp((s) => s.libraryOpenFor)!;
@@ -32,9 +35,9 @@ export function LibraryScreen() {
         </Pressable>
       </View>
       <View style={styles.tabs}>
-        {(['local', 'soundcloud'] as Tab[]).map((t) => (
+        {(['local', 'soundcloud', 'playlists'] as Tab[]).map((t) => (
           <Pressable key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabOn]}>
-            <Text style={styles.tabText}>{t === 'local' ? 'Mes fichiers' : 'SoundCloud'}</Text>
+            <Text style={styles.tabText} numberOfLines={1}>{TAB_LABELS[t]}</Text>
           </Pressable>
         ))}
       </View>
@@ -50,8 +53,10 @@ export function LibraryScreen() {
             renderItem={({ item }) => <Row title={item.title} subtitle={item.artist} onPress={() => load(item)} />}
           />
         </>
-      ) : (
+      ) : tab === 'soundcloud' ? (
         <SoundCloudTab onPick={load} />
+      ) : (
+        <PlaylistsTab onPick={load} />
       )}
     </View>
   );
