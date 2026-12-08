@@ -1,14 +1,20 @@
 import { StatusBar } from 'expo-status-bar';
-import { Modal, SafeAreaView, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Modal, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
+import { formatTime } from './src/audio/analysis';
+import { engine } from './src/audio/engine';
 import { LibraryScreen } from './src/screens/LibraryScreen';
 import { MixerScreen } from './src/screens/MixerScreen';
 import { useApp } from './src/store';
 import { colors } from './src/ui/theme';
+import { useFileDrop } from './src/ui/useFileDrop';
+import { useFrame } from './src/ui/useFrame';
 import { useKeyboard } from './src/ui/useKeyboard';
 
 export default function App() {
   const libraryOpen = useApp((s) => s.libraryOpenFor !== null);
   useKeyboard();
+  useFileDrop();
   return (
     <SafeAreaView style={styles.root}>
       <StatusBar style="light" />
@@ -16,6 +22,7 @@ export default function App() {
         <Text style={styles.logo}>
           DJ <Text style={{ color: colors.deckB }}>+</Text>
         </Text>
+        <RecordButton />
       </View>
       <MixerScreen />
       <Modal visible={libraryOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => useApp.getState().openLibrary(null)}>
@@ -27,6 +34,32 @@ export default function App() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-  bar: { paddingHorizontal: 16, paddingVertical: 6 },
+  bar: { paddingHorizontal: 16, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  rec: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, height: 34, borderRadius: 17, borderWidth: 1, borderColor: colors.panelHi },
+  recDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.danger },
+  recText: { color: colors.text, fontWeight: '700', fontSize: 13, fontVariant: ['tabular-nums'] },
   logo: { color: colors.text, fontSize: 22, fontWeight: '900', letterSpacing: 1 },
 });
+
+/** Records the master output and downloads it when stopped (web). */
+function RecordButton() {
+  const [rec, setRec] = useState(engine.isRecording);
+  useFrame(rec, 4);
+  if (!engine.canRecord) return null;
+  return (
+    <Pressable
+      style={[styles.rec, rec && { borderColor: colors.danger }]}
+      onPress={() => {
+        if (rec) engine.stopRecording();
+        else {
+          void engine.resume();
+          engine.startRecording();
+        }
+        setRec(engine.isRecording);
+      }}
+    >
+      <View style={[styles.recDot, !rec && { opacity: 0.5 }]} />
+      <Text style={styles.recText}>{rec ? formatTime(engine.recordingSeconds).replace(/\.\d$/, '') : 'REC'}</Text>
+    </Pressable>
+  );
+}

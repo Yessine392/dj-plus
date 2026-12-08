@@ -12,10 +12,12 @@ interface Props {
   onChange: (v: number) => void;
   color?: string;
   size?: number;
+  /** Red ring at the minimum (EQ kill). */
+  showKill?: boolean;
 }
 
 /** Rotary knob driven by vertical drags; double tap resets to `center`. */
-export function Knob({ label, value, min, max, center = 0, onChange, color = colors.text, size = 46 }: Props) {
+export function Knob({ label, value, min, max, center = 0, onChange, color = colors.text, size = 46, showKill = true }: Props) {
   const start = useRef(value);
   const valueRef = useRef(value);
   valueRef.current = value;
@@ -43,7 +45,7 @@ export function Knob({ label, value, min, max, center = 0, onChange, color = col
   const angle = (-135 + t * 270) * (Math.PI / 180);
   const r = size / 2 - 4;
   const c = size / 2;
-  const killed = (value - min) / (max - min) < 0.02;
+  const killed = showKill && (value - min) / (max - min) < 0.02;
   return (
     <View style={styles.wrap} {...pan.panHandlers}>
       <Svg width={size} height={size}>
