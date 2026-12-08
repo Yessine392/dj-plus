@@ -4,9 +4,11 @@ import { LibraryScreen } from './src/screens/LibraryScreen';
 import { MixerScreen } from './src/screens/MixerScreen';
 import { useApp } from './src/store';
 import { colors } from './src/ui/theme';
+import { useKeyboard } from './src/ui/useKeyboard';
 
 export default function App() {
   const libraryOpen = useApp((s) => s.libraryOpenFor !== null);
+  useKeyboard();
   return (
     <SafeAreaView style={styles.root}>
       <StatusBar style="light" />

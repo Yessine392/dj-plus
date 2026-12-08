@@ -43,7 +43,7 @@ export function Knob({ label, value, min, max, center = 0, onChange, color = col
   const angle = (-135 + t * 270) * (Math.PI / 180);
   const r = size / 2 - 4;
   const c = size / 2;
-  const killed = value <= min + 0.5;
+  const killed = (value - min) / (max - min) < 0.02;
   return (
     <View style={styles.wrap} {...pan.panHandlers}>
       <Svg width={size} height={size}>

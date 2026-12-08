@@ -33,6 +33,7 @@ export class Deck {
   private trim: GainNode;
   private eq: Record<EqBand, BiquadFilterNode>;
   private fader: GainNode;
+  private filter: BiquadFilterNode;
   /** Controlled by the mixer's crossfader. */
   readonly xfade: GainNode;
 
@@ -44,6 +45,12 @@ export class Deck {
   cuePoint = 0;
   rate = 1;
   keyLock = true;
+  /** 4 hot cue slots (seconds), null = empty. */
+  hotCues: (number | null)[] = [null, null, null, null];
+  /** Active loop in track seconds, or null. */
+  loop: { start: number; end: number; beats: number } | null = null;
+  /** -1 (low-pass) .. 0 (off) .. 1 (high-pass). */
+  filterAmount = 0;
 
   private playing = false;
   /** Track position (s) at the moment `startedAt` was recorded. */
@@ -67,13 +74,17 @@ export class Deck {
     high.type = 'highshelf';
     high.frequency.value = 4000;
     this.eq = { low, mid, high };
+    this.filter = ctx.createBiquadFilter();
+    this.filter.type = 'allpass';
+    this.filter.Q.value = 0.9;
     this.fader = ctx.createGain();
     this.xfade = ctx.createGain();
 
     this.trim.connect(low);
     low.connect(mid);
     mid.connect(high);
-    high.connect(this.fader);
+    high.connect(this.filter);
+    this.filter.connect(this.fader);
     this.fader.connect(this.xfade);
     this.xfade.connect(output);
   }
@@ -89,7 +100,11 @@ export class Deck {
   /** Current position in track seconds. */
   get position(): number {
     if (!this.playing) return this.anchorPos;
-    const pos = this.anchorPos + (this.ctx.currentTime - this.startedAt) * this.rate;
+    let pos = this.anchorPos + (this.ctx.currentTime - this.startedAt) * this.rate;
+    const l = this.loop;
+    if (l && this.anchorPos < l.end + 0.01 && pos >= l.end) {
+      pos = l.start + ((pos - l.start) % (l.end - l.start));
+    }
     return Math.min(pos, this.duration);
   }
 
@@ -103,6 +118,8 @@ export class Deck {
     this.stopSource();
     this.playing = false;
     this.anchorPos = 0;
+    this.loop = null;
+    this.hotCues = [null, null, null, null];
     const buffer = await this.ctx.decodeAudioData(
       track.uri,
       track.headers ? { headers: track.headers } : undefined,
@@ -129,6 +146,11 @@ export class Deck {
     const src = this.ctx.createBufferSource({ pitchCorrection: this.keyLock });
     src.buffer = this.buffer;
     src.playbackRate.value = this.rate;
+    if (this.loop) {
+      src.loop = true;
+      src.loopStart = this.loop.start;
+      src.loopEnd = this.loop.end;
+    }
     src.connect(this.trim);
     src.onended = () => {
       if (this.source === src && this.playing && this.position >= this.duration - 0.05) {
@@ -217,6 +239,73 @@ export class Deck {
     const beat = 60 / this.bpm;
     const p = ((this.position - this.firstBeat) / beat) % 1;
     return p < 0 ? p + 1 : p;
+  }
+
+  /** Hot cue: sets the slot if empty, otherwise jumps there (and keeps playing). */
+  hotCue(slot: number) {
+    if (!this.buffer) return;
+    const at = this.hotCues[slot];
+    if (at === null) {
+      this.hotCues[slot] = this.playing ? this.position : this.snapToBeat(this.position);
+    } else {
+      this.exitLoop();
+      this.seek(at);
+    }
+  }
+
+  clearHotCue(slot: number) {
+    this.hotCues[slot] = null;
+  }
+
+  /** Beat-synced loop of `beats` beats starting at the nearest beat. Same length again = exit. */
+  toggleLoop(beats: number) {
+    if (!this.buffer || this.bpm <= 0) return;
+    if (this.loop && this.loop.beats === beats) {
+      this.exitLoop();
+      return;
+    }
+    const beat = 60 / this.bpm;
+    const pos = this.position;
+    const start = this.loop ? this.loop.start : this.firstBeat + Math.floor((pos - this.firstBeat) / beat + 0.001) * beat;
+    const end = Math.min(this.duration, start + beats * beat);
+    this.loop = { start: Math.max(0, start), end, beats };
+    if (this.source) {
+      // Re-anchor at the current (possibly wrapped) position before changing the loop.
+      this.anchorPos = this.position;
+      this.startedAt = this.ctx.currentTime;
+      if (this.anchorPos >= end) {
+        this.seek(this.loop.start);
+        return;
+      }
+      this.source.loop = true;
+      this.source.loopStart = this.loop.start;
+      this.source.loopEnd = end;
+    }
+  }
+
+  exitLoop() {
+    if (!this.loop) return;
+    this.anchorPos = this.position;
+    this.startedAt = this.ctx.currentTime;
+    this.loop = null;
+    if (this.source) this.source.loop = false;
+  }
+
+  /** One-knob DJ filter: left = low-pass, right = high-pass, centre = off. */
+  setFilter(x: number) {
+    this.filterAmount = x;
+    const f = this.filter;
+    if (Math.abs(x) < 0.03) {
+      f.type = 'allpass';
+      return;
+    }
+    if (x < 0) {
+      f.type = 'lowpass';
+      f.frequency.value = 20000 * Math.pow(100 / 20000, -x);
+    } else {
+      f.type = 'highpass';
+      f.frequency.value = 20 * Math.pow(8000 / 20, x);
+    }
   }
 
   setEq(band: EqBand, db: number) {

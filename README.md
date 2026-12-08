@@ -30,13 +30,34 @@ npx expo run:ios        # ou: npx expo run:android
 
 Le moteur audio (`react-native-audio-api`) est un module natif : l'app ne tourne **pas dans Expo Go**, il faut un build de développement (`npx expo run:*` en local ou `npx eas-cli@latest build --profile development`).
 
+## Commandes
+
+- **Hot cues** : pads 1–4 (pose le point s'il est vide, sinon saute dessus ; appui long pour effacer)
+- **Boucles** : ⟳1 / ⟳2 / ⟳4 / ⟳8 temps, calées sur la grille ; appuyer à nouveau pour sortir
+- **Filtre** : à gauche passe-bas, à droite passe-haut, double tap pour remettre au centre
+- **Clavier (ordinateur)** : deck A `Q` lecture, `W` cue, `A` sync, `1`–`4` hot cues ; deck B `P`, `O`, `L`, `7`–`0` ; flèches gauche/droite pour le crossfader, flèche bas pour le centrer
+
 ## Version web
 
 ```bash
 npx expo export --platform web   # génère dist/
 ```
 
-La version web utilise la Web Audio API du navigateur. Les fichiers audio importés marchent partout ; la connexion SoundCloud/Spotify demande un hébergement avec ta propre adresse (pour le retour OAuth).
+La version web utilise la Web Audio API du navigateur.
+
+### Déploiement Vercel
+
+Le dépôt contient `vercel.json` (build `expo export`, dossier `dist/`) et une fonction `api/soundcloud/token.js` qui garde le secret SoundCloud côté serveur. Variables d'environnement à définir dans Vercel :
+
+| Variable | Rôle |
+| --- | --- |
+| `EXPO_PUBLIC_SOUNDCLOUD_CLIENT_ID` | identifiant de l'app SoundCloud (visible dans l'app) |
+| `SOUNDCLOUD_CLIENT_ID` / `SOUNDCLOUD_CLIENT_SECRET` | utilisés uniquement par la fonction serveur |
+| `EXPO_PUBLIC_SPOTIFY_CLIENT_ID` | import des playlists Spotify |
+
+Adresses de retour à déclarer chez SoundCloud et Spotify : `https://<ton-domaine>.vercel.app/soundcloud` et `https://<ton-domaine>.vercel.app/spotify`.
+
+Sans ces variables, le site fonctionne avec les fichiers audio importés.
 
 ## Tests
 

@@ -11,6 +11,8 @@ import { colors, deckColor } from './theme';
 import { useFrame } from './useFrame';
 
 const TEMPO_RANGES = [0.08, 0.16, 0.5];
+const LOOP_SIZES = [1, 2, 4, 8];
+const PAD_COLORS = ['#f87171', '#fbbf24', '#4ade80', '#a78bfa'];
 
 export function DeckPanel({ id }: { id: DeckId }) {
   const deck = engine.deck(id);
@@ -20,6 +22,7 @@ export function DeckPanel({ id }: { id: DeckId }) {
   const [eq, setEq] = useState<Record<EqBand, number>>({ low: 0, mid: 0, high: 0 });
   const [volume, setVolume] = useState(1);
   const [range, setRange] = useState(0);
+  const [filter, setFilter] = useState(0);
   useFrame(deck.isPlaying);
 
   const color = deckColor(id);
@@ -68,6 +71,9 @@ export function DeckPanel({ id }: { id: DeckId }) {
           peaks={deck.waveform}
           progress={pos / dur}
           cue={deck.cuePoint / dur}
+          hotCues={deck.hotCues.map((c) => (c === null ? null : c / dur))}
+          hotCueColors={PAD_COLORS}
+          loop={deck.loop ? { start: deck.loop.start / dur, end: deck.loop.end / dur } : null}
           color={color}
           onSeek={(f) => {
             deck.seek(f * deck.duration);
@@ -93,6 +99,18 @@ export function DeckPanel({ id }: { id: DeckId }) {
         </View>
 
         <View style={styles.eq}>
+          <Knob
+            label="FILTER"
+            value={filter}
+            min={-1}
+            max={1}
+            onChange={(v) => {
+              deck.setFilter(v);
+              setFilter(v);
+            }}
+            color={colors.text}
+            size={40}
+          />
           <Knob label="HIGH" value={eq.high} min={EQ_MIN_DB} max={EQ_MAX_DB} onChange={(v) => changeEq('high', v)} color={color} />
           <Knob label="MID" value={eq.mid} min={EQ_MIN_DB} max={EQ_MAX_DB} onChange={(v) => changeEq('mid', v)} color={color} />
           <Knob label="LOW" value={eq.low} min={EQ_MIN_DB} max={EQ_MAX_DB} onChange={(v) => changeEq('low', v)} color={color} />
@@ -141,6 +159,29 @@ export function DeckPanel({ id }: { id: DeckId }) {
           </View>
         </View>
       </View>
+      <View style={styles.pads}>
+        {deck.hotCues.map((c, i) => (
+          <Pressable
+            key={`hc${i}`}
+            style={[styles.pad, c !== null && { backgroundColor: PAD_COLORS[i] }]}
+            onPress={act(() => deck.hotCue(i))}
+            onLongPress={act(() => deck.clearHotCue(i))}
+          >
+            <Text style={[styles.padText, c !== null && { color: '#000' }]}>{i + 1}</Text>
+          </Pressable>
+        ))}
+        <View style={{ width: 8 }} />
+        {LOOP_SIZES.map((b) => (
+          <Pressable
+            key={`lp${b}`}
+            style={[styles.pad, deck.loop?.beats === b && { backgroundColor: color }]}
+            onPress={act(() => deck.toggleLoop(b))}
+          >
+            <Text style={[styles.padText, deck.loop?.beats === b && { color: '#000' }]}>⟳{b}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <Text style={styles.hint}>Pads 1–4 : hot cues (appui long pour effacer) · 1/2/4/8 : boucle en temps</Text>
     </View>
   );
 }
@@ -170,4 +211,8 @@ const styles = StyleSheet.create({
   btnText: { color: colors.text, fontWeight: '700', fontSize: 14, textAlign: 'center' },
   eq: { flexDirection: 'column', alignItems: 'center', gap: 2 },
   faders: { flexDirection: 'row', gap: 8 },
+  pads: { flexDirection: 'row', gap: 6, flexWrap: 'wrap' },
+  pad: { flex: 1, minWidth: 30, height: 38, borderRadius: 6, backgroundColor: colors.panelHi, alignItems: 'center', justifyContent: 'center' },
+  padText: { color: colors.text, fontWeight: '700', fontSize: 13 },
+  hint: { color: colors.dim, fontSize: 10 },
 });

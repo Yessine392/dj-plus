@@ -1,4 +1,5 @@
 import * as AuthSession from 'expo-auth-session';
+import { Platform } from 'react-native';
 import * as SecureStore from './storage';
 import * as WebBrowser from 'expo-web-browser';
 import type { TrackInfo } from '../audio/Deck';
@@ -18,7 +19,9 @@ WebBrowser.maybeCompleteAuthSession();
  * For local development only, EXPO_PUBLIC_SOUNDCLOUD_CLIENT_SECRET is accepted.
  */
 const CLIENT_ID = process.env.EXPO_PUBLIC_SOUNDCLOUD_CLIENT_ID ?? '';
-const TOKEN_PROXY = process.env.EXPO_PUBLIC_SOUNDCLOUD_TOKEN_PROXY ?? '';
+// On the web build hosted on Vercel, the proxy is the bundled /api/soundcloud/token function.
+const TOKEN_PROXY =
+  process.env.EXPO_PUBLIC_SOUNDCLOUD_TOKEN_PROXY || (Platform.OS === 'web' ? '/api/soundcloud/token' : '');
 const DEV_SECRET = process.env.EXPO_PUBLIC_SOUNDCLOUD_CLIENT_SECRET ?? '';
 
 const API = 'https://api.soundcloud.com';

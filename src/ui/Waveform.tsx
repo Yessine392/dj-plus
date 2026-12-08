@@ -9,6 +9,9 @@ interface Props {
   progress: number;
   /** 0..1 */
   cue: number;
+  hotCues?: (number | null)[];
+  hotCueColors?: string[];
+  loop?: { start: number; end: number } | null;
   color: string;
   height?: number;
   onSeek?: (fraction: number) => void;
@@ -31,7 +34,7 @@ const Bars = memo(function Bars({ peaks, width, height, color }: { peaks: Float3
 });
 
 /** Overview waveform with playhead and cue marker. Tap to seek. */
-export function Waveform({ peaks, progress, cue, color, height = 64, onSeek }: Props) {
+export function Waveform({ peaks, progress, cue, hotCues = [], hotCueColors = [], loop, color, height = 64, onSeek }: Props) {
   const [width, setWidth] = useState(0);
   const onLayout = (e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width);
   return (
@@ -44,7 +47,11 @@ export function Waveform({ peaks, progress, cue, color, height = 64, onSeek }: P
         <Svg width={width} height={height}>
           <Bars peaks={peaks} width={width} height={height} color={color} />
           <Rect x={0} y={0} width={progress * width} height={height} fill="#000" opacity={0.45} />
+          {loop && <Rect x={loop.start * width} y={0} width={Math.max(2, (loop.end - loop.start) * width)} height={height} fill="#4ade80" opacity={0.25} />}
           <Rect x={cue * width - 1} y={0} width={2} height={height} fill={colors.cue} />
+          {hotCues.map((h, i) =>
+            h === null ? null : <Rect key={i} x={h * width - 1} y={0} width={3} height={10} fill={hotCueColors[i] ?? '#fff'} />,
+          )}
           <Rect x={progress * width - 1} y={0} width={2} height={height} fill="#fff" />
         </Svg>
       )}
