@@ -1,5 +1,5 @@
 import * as AuthSession from 'expo-auth-session';
-import * as SecureStore from 'expo-secure-store';
+import * as SecureStore from './storage';
 import type { ExternalTrack } from './matching';
 import type { ImportedPlaylist, PlaylistSummary } from './playlists';
 
@@ -34,14 +34,14 @@ export const spotifyConfigured = () => CLIENT_ID.length > 0;
 export const spotifyLoggedIn = () => tokens !== null;
 
 export async function restoreSpotify(): Promise<boolean> {
-  const raw = await SecureStore.getItemAsync(STORE_KEY);
+  const raw = await SecureStore.getItem(STORE_KEY);
   tokens = raw ? (JSON.parse(raw) as Tokens) : null;
   return tokens !== null;
 }
 
 export async function logoutSpotify() {
   tokens = null;
-  await SecureStore.deleteItemAsync(STORE_KEY);
+  await SecureStore.deleteItem(STORE_KEY);
 }
 
 async function save(res: AuthSession.TokenResponse) {
@@ -50,7 +50,7 @@ async function save(res: AuthSession.TokenResponse) {
     refresh_token: res.refreshToken ?? tokens?.refresh_token,
     expires_at: Date.now() + (res.expiresIn ?? 3600) * 1000 - 60_000,
   };
-  await SecureStore.setItemAsync(STORE_KEY, JSON.stringify(tokens));
+  await SecureStore.setItem(STORE_KEY, JSON.stringify(tokens));
 }
 
 export async function loginSpotify(): Promise<boolean> {

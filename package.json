@@ -12,9 +12,11 @@
     "expo-status-bar": "~58.0.5",
     "expo-web-browser": "~58.1.0",
     "react": "19.3.0",
+    "react-dom": "19.3.0",
     "react-native": "0.88.1",
     "react-native-audio-api": "^1.0.2",
     "react-native-svg": "15.16.0",
+    "react-native-web": "~0.21.4",
     "zustand": "^5.1.0"
   },
   "devDependencies": {

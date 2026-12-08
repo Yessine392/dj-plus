@@ -1,5 +1,5 @@
 import * as AuthSession from 'expo-auth-session';
-import * as SecureStore from 'expo-secure-store';
+import * as SecureStore from './storage';
 import * as WebBrowser from 'expo-web-browser';
 import type { TrackInfo } from '../audio/Deck';
 
@@ -40,14 +40,14 @@ let tokens: Tokens | null = null;
 export const soundcloudConfigured = () => CLIENT_ID.length > 0;
 
 export async function restoreSession(): Promise<boolean> {
-  const raw = await SecureStore.getItemAsync(STORE_KEY);
+  const raw = await SecureStore.getItem(STORE_KEY);
   tokens = raw ? (JSON.parse(raw) as Tokens) : null;
   return tokens !== null;
 }
 
 export async function logout() {
   tokens = null;
-  await SecureStore.deleteItemAsync(STORE_KEY);
+  await SecureStore.deleteItem(STORE_KEY);
 }
 
 export const isLoggedIn = () => tokens !== null;
@@ -76,7 +76,7 @@ async function exchange(params: Record<string, string>): Promise<void> {
     refresh_token: json.refresh_token ?? tokens?.refresh_token,
     expires_at: Date.now() + (json.expires_in ?? 3600) * 1000 - 60_000,
   };
-  await SecureStore.setItemAsync(STORE_KEY, JSON.stringify(tokens));
+  await SecureStore.setItem(STORE_KEY, JSON.stringify(tokens));
 }
 
 export async function login(): Promise<boolean> {

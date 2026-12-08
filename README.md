@@ -30,6 +30,14 @@ npx expo run:ios        # ou: npx expo run:android
 
 Le moteur audio (`react-native-audio-api`) est un module natif : l'app ne tourne **pas dans Expo Go**, il faut un build de développement (`npx expo run:*` en local ou `npx eas-cli@latest build --profile development`).
 
+## Version web
+
+```bash
+npx expo export --platform web   # génère dist/
+```
+
+La version web utilise la Web Audio API du navigateur. Les fichiers audio importés marchent partout ; la connexion SoundCloud/Spotify demande un hébergement avec ta propre adresse (pour le retour OAuth).
+
 ## Tests
 
 ```bash
