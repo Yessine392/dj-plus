@@ -35,12 +35,18 @@ Le moteur audio (`react-native-audio-api`) est un module natif : l'app ne tourne
 - **Hot cues** : pads 1–4 (pose le point s'il est vide, sinon saute dessus ; appui long pour effacer)
 - **Boucles** : ⟳1 / ⟳2 / ⟳4 / ⟳8 temps, calées sur la grille ; appuyer à nouveau pour sortir
 - **Filtre** : à gauche passe-bas, à droite passe-haut, double tap pour remettre au centre
+- **Effets** : ÉCHO calé sur le tempo (1/4, 1/2, 3/4 ou 1 temps) et REVERB, par deck
+- **Waveform zoomée** qui défile, avec la grille de beats (trait plein toutes les 4 mesures)
+- **VU-mètre** par deck
+- **REC** (version web) : enregistre le mix et le télécharge à l'arrêt
+- **Glisser-déposer** (version web) : déposer un fichier à gauche charge le deck A, à droite le deck B
+- **Installation** : sur le site, « Ajouter à l'écran d'accueil » installe DJ + comme une app
 - **Clavier (ordinateur)** : deck A `Q` lecture, `W` cue, `A` sync, `1`–`4` hot cues ; deck B `P`, `O`, `L`, `7`–`0` ; flèches gauche/droite pour le crossfader, flèche bas pour le centrer
 
 ## Version web
 
 ```bash
-npx expo export --platform web   # génère dist/
+npm run build:web   # copie le module key lock puis génère dist/
 ```
 
 La version web utilise la Web Audio API du navigateur.

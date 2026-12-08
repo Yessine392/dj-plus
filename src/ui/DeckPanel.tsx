@@ -1,17 +1,21 @@
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { EQ_MAX_DB, EQ_MIN_DB, type DeckId, type EqBand } from '../audio/Deck';
+import { DETAIL_RATE, EQ_MAX_DB, EQ_MIN_DB, type DeckId, type EqBand } from '../audio/Deck';
 import { formatTime } from '../audio/analysis';
 import { engine } from '../audio/engine';
 import { useApp } from '../store';
 import { Knob } from './Knob';
 import { Slider } from './Slider';
+import { Meter } from './Meter';
 import { Waveform } from './Waveform';
+import { ZoomWaveform } from './ZoomWaveform';
 import { colors, deckColor } from './theme';
 import { useFrame } from './useFrame';
 
 const TEMPO_RANGES = [0.08, 0.16, 0.5];
 const LOOP_SIZES = [1, 2, 4, 8];
+const ECHO_BEATS = [0.25, 0.5, 0.75, 1];
+const ECHO_LABEL: Record<number, string> = { 0.25: '1/4', 0.5: '1/2', 0.75: '3/4', 1: '1' };
 const PAD_COLORS = ['#f87171', '#fbbf24', '#4ade80', '#a78bfa'];
 
 export function DeckPanel({ id }: { id: DeckId }) {
@@ -23,6 +27,8 @@ export function DeckPanel({ id }: { id: DeckId }) {
   const [volume, setVolume] = useState(1);
   const [range, setRange] = useState(0);
   const [filter, setFilter] = useState(0);
+  const [echo, setEcho] = useState(0);
+  const [reverb, setReverb] = useState(0);
   useFrame(deck.isPlaying);
 
   const color = deckColor(id);
@@ -67,6 +73,17 @@ export function DeckPanel({ id }: { id: DeckId }) {
           <Text style={styles.small}>Analyse du morceau…</Text>
         </View>
       ) : (
+        <View style={{ gap: 6 }}>
+        <ZoomWaveform
+          detail={deck.detail}
+          rate={DETAIL_RATE}
+          position={pos}
+          bpm={deck.bpm}
+          firstBeat={deck.firstBeat}
+          loop={deck.loop}
+          cue={deck.cuePoint}
+          color={color}
+        />
         <Waveform
           peaks={deck.waveform}
           progress={pos / dur}
@@ -79,7 +96,9 @@ export function DeckPanel({ id }: { id: DeckId }) {
             deck.seek(f * deck.duration);
             touch(id);
           }}
+          height={36}
         />
+        </View>
       )}
 
       <View style={styles.row}>
@@ -110,6 +129,7 @@ export function DeckPanel({ id }: { id: DeckId }) {
             }}
             color={colors.text}
             size={40}
+            showKill={false}
           />
           <Knob label="HIGH" value={eq.high} min={EQ_MIN_DB} max={EQ_MAX_DB} onChange={(v) => changeEq('high', v)} color={color} />
           <Knob label="MID" value={eq.mid} min={EQ_MIN_DB} max={EQ_MAX_DB} onChange={(v) => changeEq('mid', v)} color={color} />
@@ -117,6 +137,7 @@ export function DeckPanel({ id }: { id: DeckId }) {
         </View>
 
         <View style={styles.faders}>
+          <Meter level={deck.isPlaying ? deck.level() : 0} />
           <View style={{ alignItems: 'center' }}>
             <Slider
               vertical
@@ -181,6 +202,17 @@ export function DeckPanel({ id }: { id: DeckId }) {
           </Pressable>
         ))}
       </View>
+      <View style={styles.fx}>
+        <Knob label="ECHO" value={echo} min={0} max={1} onChange={(v) => { deck.setEcho(v); setEcho(v); }} color={color} size={38} showKill={false} />
+        <View style={styles.echoBeats}>
+          {ECHO_BEATS.map((b) => (
+            <Pressable key={b} onPress={act(() => deck.setEchoBeats(b))} style={[styles.chip, deck.echoBeats === b && { borderColor: color }]}>
+              <Text style={styles.chipText}>{ECHO_LABEL[b]}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Knob label="REVERB" value={reverb} min={0} max={1} onChange={(v) => { deck.setReverb(v); setReverb(v); }} color={color} size={38} showKill={false} />
+      </View>
       <Text style={styles.hint}>Pads 1–4 : hot cues (appui long pour effacer) · 1/2/4/8 : boucle en temps</Text>
     </View>
   );
@@ -215,4 +247,8 @@ const styles = StyleSheet.create({
   pad: { flex: 1, minWidth: 30, height: 38, borderRadius: 6, backgroundColor: colors.panelHi, alignItems: 'center', justifyContent: 'center' },
   padText: { color: colors.text, fontWeight: '700', fontSize: 13 },
   hint: { color: colors.dim, fontSize: 10 },
+  fx: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  echoBeats: { flex: 1, flexDirection: 'row', gap: 4 },
+  chip: { flex: 1, height: 30, borderRadius: 6, borderWidth: 1, borderColor: colors.panelHi, alignItems: 'center', justifyContent: 'center' },
+  chipText: { color: colors.text, fontSize: 12, fontWeight: '600' },
 });

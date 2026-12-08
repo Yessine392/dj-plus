@@ -1,4 +1,14 @@
-import type { AudioBuffer, AudioBufferSourceNode, AudioContext, AudioNode, BiquadFilterNode, GainNode } from 'react-native-audio-api';
+import type {
+  AnalyserNode,
+  AudioBuffer,
+  AudioBufferSourceNode,
+  AudioContext,
+  AudioNode,
+  BiquadFilterNode,
+  ConvolverNode,
+  DelayNode,
+  GainNode,
+} from 'react-native-audio-api';
 import { computeWaveform, detectBpm, toMono } from './analysis';
 
 export type DeckId = 'A' | 'B';
@@ -34,12 +44,21 @@ export class Deck {
   private eq: Record<EqBand, BiquadFilterNode>;
   private fader: GainNode;
   private filter: BiquadFilterNode;
+  private delay: DelayNode;
+  private echoFeedback: GainNode;
+  private echoWet: GainNode;
+  private reverb: ConvolverNode;
+  private reverbWet: GainNode;
+  /** Post-fader tap used by the level meter. */
+  readonly meter: AnalyserNode;
   /** Controlled by the mixer's crossfader. */
   readonly xfade: GainNode;
 
   buffer: AudioBuffer | null = null;
   track: TrackInfo | null = null;
   waveform: Float32Array = new Float32Array(0);
+  /** High resolution peaks (DETAIL_RATE bins per second) for the zoomed waveform. */
+  detail: Float32Array = new Float32Array(0);
   bpm = 0;
   firstBeat = 0;
   cuePoint = 0;
@@ -51,6 +70,10 @@ export class Deck {
   loop: { start: number; end: number; beats: number } | null = null;
   /** -1 (low-pass) .. 0 (off) .. 1 (high-pass). */
   filterAmount = 0;
+  echoAmount = 0;
+  /** Echo time as a fraction of a beat. */
+  echoBeats = 0.5;
+  reverbAmount = 0;
 
   private playing = false;
   /** Track position (s) at the moment `startedAt` was recorded. */
@@ -80,12 +103,38 @@ export class Deck {
     this.fader = ctx.createGain();
     this.xfade = ctx.createGain();
 
+    // Beat-synced echo: send -> delay <-> feedback, delay -> wet.
+    this.delay = ctx.createDelay(4);
+    this.echoFeedback = ctx.createGain();
+    this.echoFeedback.gain.value = 0;
+    this.echoWet = ctx.createGain();
+    this.echoWet.gain.value = 0;
+    this.delay.connect(this.echoFeedback);
+    this.echoFeedback.connect(this.delay);
+    this.delay.connect(this.echoWet);
+
+    // Reverb: convolution with a generated decaying-noise impulse.
+    this.reverb = ctx.createConvolver();
+    this.reverb.buffer = makeImpulse(ctx, 2.6);
+    this.reverbWet = ctx.createGain();
+    this.reverbWet.gain.value = 0;
+    this.reverb.connect(this.reverbWet);
+
+    this.meter = ctx.createAnalyser();
+    this.meter.fftSize = 1024;
+
     this.trim.connect(low);
     low.connect(mid);
     mid.connect(high);
     high.connect(this.filter);
     this.filter.connect(this.fader);
-    this.fader.connect(this.xfade);
+    this.filter.connect(this.delay);
+    this.filter.connect(this.reverb);
+    this.echoWet.connect(this.fader);
+    this.reverbWet.connect(this.fader);
+    // The analyser sits in series (fader -> meter -> crossfader gain) so the browser keeps pulling it.
+    this.fader.connect(this.meter);
+    this.meter.connect(this.xfade);
     this.xfade.connect(output);
   }
 
@@ -130,6 +179,7 @@ export class Deck {
     for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
     const mono = toMono(channels);
     this.waveform = computeWaveform(mono, 800);
+    this.detail = computeWaveform(mono, Math.max(1, Math.round(buffer.duration * DETAIL_RATE)));
     const { bpm, firstBeat } = detectBpm(mono, buffer.sampleRate);
 
     this.buffer = buffer;
@@ -138,6 +188,7 @@ export class Deck {
     this.firstBeat = firstBeat;
     this.cuePoint = firstBeat;
     this.anchorPos = firstBeat;
+    this.updateEchoTime();
   }
 
   play() {
@@ -213,7 +264,45 @@ export class Deck {
     this.startedAt = this.ctx.currentTime;
     this.rate = rate;
     if (this.source) this.source.playbackRate.value = rate;
+    this.updateEchoTime();
   }
+
+  /** Echo wet/feedback amount, 0..1. */
+  setEcho(amount: number) {
+    this.echoAmount = amount;
+    this.echoWet.gain.value = amount * 0.7;
+    this.echoFeedback.gain.value = amount > 0.01 ? 0.3 + amount * 0.35 : 0;
+  }
+
+  setEchoBeats(beats: number) {
+    this.echoBeats = beats;
+    this.updateEchoTime();
+  }
+
+  setReverb(amount: number) {
+    this.reverbAmount = amount;
+    this.reverbWet.gain.value = amount * 0.9;
+  }
+
+  private updateEchoTime() {
+    const bpm = this.currentBpm > 0 ? this.currentBpm : 120;
+    this.delay.delayTime.value = Math.min(3.9, (60 / bpm) * this.echoBeats);
+  }
+
+  /** Peak level 0..1 after the channel fader, for the meter. */
+  private meterBuf = new Float32Array(1024);
+  level(): number {
+    this.meter.getFloatTimeDomainData(this.meterBuf);
+    let peak = 0;
+    for (let i = 0; i < this.meterBuf.length; i++) {
+      const v = Math.abs(this.meterBuf[i]);
+      if (v > peak) peak = v;
+    }
+    // Fast attack, slow release, like a hardware meter.
+    this.meterHold = Math.max(peak, this.meterHold * 0.85);
+    return Math.min(1, this.meterHold);
+  }
+  private meterHold = 0;
 
   /** Beat-matches this deck to `master`: tempo, then phase. */
   syncTo(master: Deck) {
@@ -342,4 +431,24 @@ export class Deck {
       this.source = null;
     }
   }
+}
+
+export const DETAIL_RATE = 100;
+
+function makeImpulse(ctx: AudioContext, seconds: number) {
+  const rate = ctx.sampleRate;
+  const len = Math.floor(rate * seconds);
+  const buf = ctx.createBuffer(2, len, rate);
+  let seed = 12345;
+  for (let c = 0; c < 2; c++) {
+    // Filled separately then copied: native buffers may hand out copies of channel data.
+    const d = new Float32Array(len);
+    for (let i = 0; i < len; i++) {
+      seed = (seed * 16807) % 2147483647;
+      const noise = (seed / 2147483647) * 2 - 1;
+      d[i] = noise * Math.pow(1 - i / len, 3);
+    }
+    buf.copyToChannel(d, c);
+  }
+  return buf;
 }

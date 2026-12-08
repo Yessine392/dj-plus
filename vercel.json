@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "installCommand": "npm install",
-  "buildCommand": "npx expo export --platform web",
+  "buildCommand": "npm run build:web",
   "outputDirectory": "dist",
-  "rewrites": [{ "source": "/((?!api/|_expo/|favicon).*)", "destination": "/index.html" }]
+  "rewrites": [{ "source": "/((?!api/|_expo/|favicon|manifest|icon-|apple-touch).*)", "destination": "/index.html" }]
 }
