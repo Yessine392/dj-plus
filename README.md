@@ -55,6 +55,10 @@ Le moteur audio (`react-native-audio-api`) est un module natif : l'app ne tourne
 - **Indicateur de phase** entre les decks : 4 témoins de temps par deck et une aiguille qui montre l'écart en ms (vert = calés)
 - **SET** : historique du set (ordre, heure, BPM, tonalité) et export de la tracklist (copie + fichier .txt sur le web, partage sur téléphone)
 - **Fluidité** : seules les waveforms, le temps et les VU-mètres sont redessinés pendant la lecture
+- **Pads à modes** : HOT CUE (8 hot cues), BOUCLE (½ à 16 temps, ½ / ×2), ROLL (maintenir : boucle 1/16 à 8 temps, puis retour là où le morceau en serait), SAUT (±½ à ±16 temps)
+- **SPIN** : retour arrière façon vinyle (le disque repart en arrière et s'arrête)
+- **FLANGER** (balayage sur 2 mesures) et **TRANS** (coupures calées sur le temps) ; **TEMPS FX** règle la durée de l'écho et du TRANS (1/8 à 1 temps)
+- **Contrôleur MIDI** (version web, Chrome / Edge / Opera) : bouton MIDI, puis « Apprendre » et toucher le bouton ou potard du contrôleur. Lecture, cue, sync, 8 hot cues, boucle, brake, volume, tempo, EQ, filtre, écho, crossfader, master et sampler. La configuration est gardée et le contrôleur se reconnecte tout seul.
 - **Clavier (ordinateur)** : deck A `Q` lecture, `W` cue, `A` sync, `1`–`4` hot cues, `E`/`R` nudge ; deck B `P`, `O`, `L`, `7`–`0`, `U`/`I` nudge ; flèches gauche/droite pour le crossfader, flèche bas pour le centrer, flèche haut pour AUTO ; sampler `Z` `X` `C` `V` `B` `N` ; brake `S` (A) et `K` (B)
 
 ## Version web

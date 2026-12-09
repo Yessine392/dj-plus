@@ -8,6 +8,7 @@ import type {
   ConvolverNode,
   DelayNode,
   GainNode,
+  OscillatorNode,
 } from 'react-native-audio-api';
 import { autoGainDb, computeBands, computeWaveform, detectBpm, poolBands, toMono, type Bands } from './analysis';
 import { detectKey, rateToSemitones, transpose } from './key';
@@ -53,6 +54,16 @@ export class Deck {
   private echoWet: GainNode;
   private reverb: ConvolverNode;
   private reverbWet: GainNode;
+  /** Trans (beat gate): gain modulated by a square LFO locked to the beat. */
+  private gate: GainNode;
+  private gateDepth: GainNode;
+  private gateOsc: OscillatorNode | null = null;
+  /** Flanger: short modulated delay with feedback. */
+  private flangerDelay: DelayNode;
+  private flangerFb: GainNode;
+  private flangerWet: GainNode;
+  private flangerLfoDepth: GainNode;
+  private flangerOsc: OscillatorNode | null = null;
   /** Post-fader tap used by the level meter. */
   readonly meter: AnalyserNode;
   /** Controlled by the mixer's crossfader. */
@@ -83,7 +94,7 @@ export class Deck {
   rate = 1;
   keyLock = true;
   /** 4 hot cue slots (seconds), null = empty. */
-  hotCues: (number | null)[] = [null, null, null, null];
+  hotCues: (number | null)[] = Array(HOT_CUES).fill(null);
   /** Active loop in track seconds, or null. */
   loop: { start: number; end: number; beats: number } | null = null;
   /** -1 (low-pass) .. 0 (off) .. 1 (high-pass). */
@@ -92,6 +103,11 @@ export class Deck {
   /** Echo time as a fraction of a beat. */
   echoBeats = 0.5;
   reverbAmount = 0;
+  flangerAmount = 0;
+  transAmount = 0;
+  /** Momentary loop roll in progress (the track keeps running underneath). */
+  rolling: number | null = null;
+  private slip: { pos: number; t: number; rate: number } | null = null;
 
   private playing = false;
   /** Track position (s) at the moment `startedAt` was recorded. */
@@ -103,7 +119,8 @@ export class Deck {
   private bend = 1;
   private taps: number[] = [];
   private startedOnce = false;
-  private brakeState: { t0: number; p0: number; r0: number; T: number } | null = null;
+  /** Brake / spinback in progress: position follows a linear rate ramp (dir -1 = backwards). */
+  private brakeState: { t0: number; p0: number; r0: number; T: number; dir: 1 | -1 } | null = null;
   private brakeTimer: ReturnType<typeof setTimeout> | null = null;
   /** Called the first time a freshly loaded track starts playing (set history). */
   static onFirstPlay: ((deck: Deck) => void) | null = null;
@@ -146,6 +163,24 @@ export class Deck {
     this.reverbWet.gain.value = 0;
     this.reverb.connect(this.reverbWet);
 
+    this.gate = ctx.createGain();
+    this.gateDepth = ctx.createGain();
+    this.gateDepth.gain.value = 0;
+    this.gateDepth.connect(this.gate.gain);
+
+    this.flangerDelay = ctx.createDelay(0.05);
+    this.flangerDelay.delayTime.value = 0.004;
+    this.flangerFb = ctx.createGain();
+    this.flangerFb.gain.value = 0;
+    this.flangerWet = ctx.createGain();
+    this.flangerWet.gain.value = 0;
+    this.flangerLfoDepth = ctx.createGain();
+    this.flangerLfoDepth.gain.value = 0.003;
+    this.flangerLfoDepth.connect(this.flangerDelay.delayTime);
+    this.flangerDelay.connect(this.flangerFb);
+    this.flangerFb.connect(this.flangerDelay);
+    this.flangerDelay.connect(this.flangerWet);
+
     this.meter = ctx.createAnalyser();
     this.meter.fftSize = 1024;
 
@@ -153,9 +188,12 @@ export class Deck {
     low.connect(mid);
     mid.connect(high);
     high.connect(this.filter);
-    this.filter.connect(this.fader);
-    this.filter.connect(this.delay);
-    this.filter.connect(this.reverb);
+    this.filter.connect(this.gate);
+    this.gate.connect(this.fader);
+    this.gate.connect(this.delay);
+    this.gate.connect(this.reverb);
+    this.gate.connect(this.flangerDelay);
+    this.flangerWet.connect(this.fader);
     this.echoWet.connect(this.fader);
     this.reverbWet.connect(this.fader);
     // The analyser sits in series (fader -> meter -> crossfader gain) so the browser keeps pulling it.
@@ -177,7 +215,7 @@ export class Deck {
     const b = this.brakeState;
     if (b) {
       const dt = Math.min(b.T, this.ctx.currentTime - b.t0);
-      return Math.min(this.duration, b.p0 + b.r0 * (dt - (dt * dt) / (2 * b.T)));
+      return Math.max(0, Math.min(this.duration, b.p0 + b.dir * b.r0 * (dt - (dt * dt) / (2 * b.T))));
     }
     if (!this.playing) return this.anchorPos;
     let pos = this.anchorPos + (this.ctx.currentTime - this.startedAt) * this.rate * this.bend;
@@ -216,7 +254,7 @@ export class Deck {
     this.playing = false;
     this.anchorPos = 0;
     this.loop = null;
-    this.hotCues = [null, null, null, null];
+    this.hotCues = Array(HOT_CUES).fill(null);
     const buffer = await this.ctx.decodeAudioData(
       track.uri,
       track.headers ? { headers: track.headers } : undefined,
@@ -277,6 +315,7 @@ export class Deck {
     this.source = src;
     this.startedAt = this.ctx.currentTime;
     this.playing = true;
+    if (this.transAmount > 0.01) this.restartGate();
   }
 
   pause() {
@@ -385,6 +424,7 @@ export class Deck {
   setEchoBeats(beats: number) {
     this.echoBeats = beats;
     this.updateEchoTime();
+    this.restartGate();
   }
 
   setReverb(amount: number) {
@@ -395,6 +435,69 @@ export class Deck {
   private updateEchoTime() {
     const bpm = this.currentBpm > 0 ? this.currentBpm : 120;
     this.delay.delayTime.value = Math.min(3.9, (60 / bpm) * this.echoBeats);
+    // Beat FX follow the tempo too.
+    if (this.gateOsc) this.gateOsc.frequency.value = bpm / 60 / this.echoBeats;
+    if (this.flangerOsc) this.flangerOsc.frequency.value = bpm / 60 / 8; // one sweep every 2 bars
+  }
+
+  /** Flanger amount 0..1 (jet sweep over 2 bars). */
+  setFlanger(amount: number) {
+    this.flangerAmount = amount;
+    if (amount > 0.01 && !this.flangerOsc) {
+      const o = this.ctx.createOscillator();
+      o.type = 'sine';
+      o.connect(this.flangerLfoDepth);
+      o.start();
+      this.flangerOsc = o;
+      this.updateEchoTime();
+    }
+    this.flangerWet.gain.value = amount * 0.8;
+    this.flangerFb.gain.value = amount * 0.7;
+  }
+
+  /**
+   * Trans (beat gate) amount 0..1: chops the sound on and off every `echoBeats`
+   * beats, phase-locked to the beat grid (open on the beat).
+   */
+  setTrans(amount: number) {
+    const was = this.transAmount > 0.01;
+    this.transAmount = amount;
+    this.gateDepth.gain.value = amount / 2;
+    this.gate.gain.value = 1 - amount / 2;
+    if (amount > 0.01 && !was) this.restartGate();
+    if (amount <= 0.01) {
+      this.stopGate();
+      this.gate.gain.value = 1;
+    }
+  }
+
+  private stopGate() {
+    if (!this.gateOsc) return;
+    try {
+      this.gateOsc.stop();
+    } catch {
+      // not started
+    }
+    this.gateOsc.disconnect();
+    this.gateOsc = null;
+  }
+
+  /** (Re)starts the gate LFO on the next beat so the chops land on the grid. */
+  private restartGate() {
+    this.stopGate();
+    if (this.transAmount <= 0.01) return;
+    const o = this.ctx.createOscillator();
+    o.type = 'square';
+    o.connect(this.gateDepth);
+    const bpm = this.currentBpm > 0 ? this.currentBpm : 120;
+    o.frequency.value = bpm / 60 / this.echoBeats;
+    let when = this.ctx.currentTime;
+    if (this.playing && this.bpm > 0) {
+      const toNext = (1 - this.beatPhase()) * (60 / this.bpm) / (this.rate * this.bend);
+      when += toNext % (60 / bpm);
+    }
+    o.start(when);
+    this.gateOsc = o;
   }
 
   /** Peak level 0..1 after the channel fader, for the meter. */
@@ -518,8 +621,77 @@ export class Deck {
     src.start(0, p0);
     this.source = src;
     this.braking = true;
-    this.brakeState = { t0, p0, r0, T: seconds };
+    this.brakeState = { t0, p0, r0, T: seconds, dir: 1 };
     this.brakeTimer = setTimeout(() => this.finishBrake(), seconds * 1000);
+  }
+
+  /**
+   * Spinback: the DJ throws the record backwards; it spins back fast and stops.
+   * Plays a reversed copy of the last few seconds with a decaying rate.
+   */
+  spinback(seconds = 1.1) {
+    if (!this.playing || this.brakeState || !this.buffer) return;
+    const p0 = this.position;
+    const r0 = 3;
+    const back = Math.min(p0, (r0 * seconds) / 2 + 0.2);
+    if (back < 0.3) return this.brake();
+    const sr = this.buffer.sampleRate;
+    const len = Math.floor(back * sr);
+    const end = Math.floor(p0 * sr);
+    const rev = this.ctx.createBuffer(this.buffer.numberOfChannels, len, sr);
+    for (let c = 0; c < this.buffer.numberOfChannels; c++) {
+      const src = this.buffer.getChannelData(c);
+      const out = new Float32Array(len);
+      for (let i = 0; i < len; i++) out[i] = src[end - 1 - i] ?? 0;
+      rev.copyToChannel(out, c);
+    }
+    this.stopSource();
+    this.exitLoopSilently();
+    const node = this.ctx.createBufferSource({ pitchCorrection: false });
+    node.buffer = rev;
+    node.connect(this.trim);
+    const t0 = this.ctx.currentTime;
+    node.playbackRate.setValueAtTime(r0, t0);
+    node.playbackRate.linearRampToValueAtTime(0.001, t0 + seconds);
+    node.start(0, 0);
+    this.source = node;
+    this.braking = true;
+    this.brakeState = { t0, p0, r0, T: seconds, dir: -1 };
+    this.brakeTimer = setTimeout(() => this.finishBrake(), seconds * 1000);
+  }
+
+  /**
+   * Loop roll: while held, loops `beats` beats from the current grid division;
+   * on release the track jumps to where it would have been (slip), so the mix stays on time.
+   */
+  rollStart(beats: number) {
+    if (!this.buffer || this.bpm <= 0 || !this.playing) return;
+    if (this.loop) this.exitLoop();
+    const pos = this.position;
+    this.slip = { pos, t: this.ctx.currentTime, rate: this.rate * this.bend };
+    const len = beats * (60 / this.bpm);
+    const start = Math.max(0, this.firstBeat + Math.floor((pos - this.firstBeat) / len + 1e-4) * len);
+    const end = Math.min(this.duration, start + len);
+    this.anchorPos = pos;
+    this.startedAt = this.ctx.currentTime;
+    this.loop = { start, end, beats };
+    this.rolling = beats;
+    if (this.source) {
+      this.source.loop = true;
+      this.source.loopStart = start;
+      this.source.loopEnd = end;
+    }
+  }
+
+  rollEnd() {
+    const sl = this.slip;
+    this.slip = null;
+    this.rolling = null;
+    if (!sl) return;
+    const target = sl.pos + (this.ctx.currentTime - sl.t) * sl.rate;
+    this.loop = null;
+    if (this.source) this.source.loop = false;
+    this.seek(Math.min(this.duration - 0.01, target));
   }
 
   private finishBrake() {
@@ -614,11 +786,19 @@ export class Deck {
     }
   }
 
+  /** Current EQ gains (dB), channel fader (0..1) and tempo-fader range, for the UI and MIDI. */
+  eqDb: Record<EqBand, number> = { low: 0, mid: 0, high: 0 };
+  volume = 1;
+  tempoRange = 0.08;
+
   setEq(band: EqBand, db: number) {
-    this.eq[band].gain.value = Math.max(EQ_MIN_DB, Math.min(EQ_MAX_DB, db));
+    const v = Math.max(EQ_MIN_DB, Math.min(EQ_MAX_DB, db));
+    this.eqDb = { ...this.eqDb, [band]: v };
+    this.eq[band].gain.value = v;
   }
 
   setVolume(v: number) {
+    this.volume = v;
     // Squared for a more natural fader feel.
     this.fader.gain.value = v * v;
   }
@@ -647,6 +827,7 @@ export class Deck {
 }
 
 export const DETAIL_RATE = 100;
+export const HOT_CUES = 8;
 
 /** BPM, beat grid and key of a decoded track. */
 export function analyseSamples(mono: Float32Array, sampleRate: number): TrackAnalysis {

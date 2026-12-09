@@ -6,6 +6,8 @@ import { engine } from './src/audio/engine';
 import { LibraryScreen } from './src/screens/LibraryScreen';
 import { MixerScreen } from './src/screens/MixerScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
+import { MidiScreen } from './src/screens/MidiScreen';
+import { useMidi } from './src/midi/midi';
 import { useApp } from './src/store';
 import { colors } from './src/ui/theme';
 import { useFileDrop } from './src/ui/useFileDrop';
@@ -16,10 +18,14 @@ export default function App() {
   const libraryOpen = useApp((s) => s.libraryOpenFor !== null);
   const historyOpen = useApp((s) => s.historyOpen);
   const played = useApp((s) => s.history.length);
+  const midi = useMidi();
   useKeyboard();
   useFileDrop();
   useEffect(() => {
     void useApp.getState().hydrate();
+    // Reconnect a controller that was already set up (no prompt once allowed).
+    const m = useMidi.getState();
+    if (m.supported && Object.keys(m.map).length) void m.enable();
   }, []);
   return (
     <SafeAreaView style={styles.root}>
@@ -29,6 +35,11 @@ export default function App() {
           DJ <Text style={{ color: colors.deckB }}>+</Text>
         </Text>
         <View style={{ flexDirection: 'row', gap: 8 }}>
+          {midi.supported && (
+            <Pressable style={[styles.rec, midi.inputs.length > 0 && { borderColor: colors.play }]} onPress={() => midi.setOpen(true)}>
+              <Text style={styles.recText}>MIDI</Text>
+            </Pressable>
+          )}
           <Pressable style={styles.rec} onPress={() => useApp.getState().setHistoryOpen(true)}>
             <Text style={styles.recText}>SET{played ? ` · ${played}` : ''}</Text>
           </Pressable>
@@ -41,6 +52,9 @@ export default function App() {
       </Modal>
       <Modal visible={historyOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => useApp.getState().setHistoryOpen(false)}>
         <View style={[styles.root, { paddingTop: 8 }]}>{historyOpen && <HistoryScreen />}</View>
+      </Modal>
+      <Modal visible={midi.open} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => midi.setOpen(false)}>
+        <View style={[styles.root, { paddingTop: 8 }]}>{midi.open && <MidiScreen />}</View>
       </Modal>
     </SafeAreaView>
   );

@@ -97,8 +97,6 @@ export function SamplerPanel() {
   const sampler = engine.sampler;
   const [, setV] = useState(0);
   const refresh = () => setV((x) => x + 1);
-  const [vol, setVol] = useState(sampler.volume);
-  const [master, setMaster] = useState(engine.masterVolume);
   // Light refresh so pads light up while their sound rings.
   useFrame(true, 8);
 
@@ -144,8 +142,8 @@ export function SamplerPanel() {
         })}
       </View>
       <View style={styles.knobs}>
-        <Knob label="SAMPLER" value={vol} min={0} max={1} center={0.8} onChange={(v) => { sampler.setVolume(v); setVol(v); }} size={38} showKill={false} />
-        <Knob label="MASTER" value={master} min={0} max={1} center={1} onChange={(v) => { engine.setMasterVolume(v); setMaster(v); }} size={38} showKill={false} />
+        <Knob label="SAMPLER" value={sampler.volume} min={0} max={1} center={0.8} onChange={(v) => { sampler.setVolume(v); refresh(); }} size={38} showKill={false} />
+        <Knob label="MASTER" value={engine.masterVolume} min={0} max={1} center={1} onChange={(v) => { engine.setMasterVolume(v); refresh(); }} size={38} showKill={false} />
       </View>
     </View>
   );
