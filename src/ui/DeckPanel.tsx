@@ -25,6 +25,7 @@ export function DeckPanel({ id }: { id: DeckId }) {
   const touch = useApp((s) => s.touch);
   const openLibrary = useApp((s) => s.openLibrary);
   const eq = deck.eqDb;
+  const compact = useApp((s) => s.compact);
   const saveAnalysis = useApp((s) => s.saveDeckAnalysis);
   const [tapped, setTapped] = useState(0);
   // Re-render when the other deck changes too (its key/tempo drive the harmony pill).
@@ -188,7 +189,8 @@ export function DeckPanel({ id }: { id: DeckId }) {
           </View>
         </View>
       </View>
-      <PadSection deck={deck} color={color} act={act} />
+      {!compact && <PadSection deck={deck} color={color} act={act} />}
+      {!compact && (<>
       <View style={styles.fx}>
         <Knob
           label={deck.autoGain ? `TRIM·A` : 'TRIM'}
@@ -220,6 +222,7 @@ export function DeckPanel({ id }: { id: DeckId }) {
         Pads : HOT CUE (appui long pour effacer) · BOUCLE · ROLL (maintenir : boucle puis retour là où le morceau en serait) · SAUT en temps ·
         Q : quantize · ÷2 ×2 TAP : corriger le BPM · ◀︎ ▶︎ (maintenir) : caler à l'oreille · TEMPS FX : durée de l'écho et du TRANS
       </Text>
+      </>)}
     </LiveFrame>
   );
 }

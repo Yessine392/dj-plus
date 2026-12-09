@@ -8,6 +8,9 @@ export interface TrackAnalysis {
   firstBeat: number;
   key: string | null;
   duration?: number;
+  /** DJ-set markers, remembered per track. */
+  cuePoint?: number;
+  hotCues?: (number | null)[];
 }
 
 export interface Persisted {

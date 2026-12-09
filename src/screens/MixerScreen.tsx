@@ -1,10 +1,12 @@
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { DeckPanel } from '../ui/DeckPanel';
-import { CrossfaderBar, PhaseMeter, SAMPLER_HINT, SamplerPanel } from '../ui/MasterPanel';
+import { AutoDjBar, CrossfaderBar, PhaseMeter, SAMPLER_HINT, SamplerPanel } from '../ui/MasterPanel';
+import { useApp } from '../store';
 import { colors } from '../ui/theme';
 
 export function MixerScreen() {
   const { width } = useWindowDimensions();
+  const compact = useApp((s) => s.compact);
   // Tablets and desktop browsers: decks side by side, crossfader and sampler underneath.
   if (width >= 900) {
     return (
@@ -20,8 +22,9 @@ export function MixerScreen() {
         <View style={{ alignSelf: 'center', width: 560, gap: 10 }}>
           <PhaseMeter />
           <CrossfaderBar />
-          <SamplerPanel />
-          <Text style={styles.hint}>{SAMPLER_HINT}</Text>
+          <AutoDjBar />
+          {!compact && <SamplerPanel />}
+          {!compact && <Text style={styles.hint}>{SAMPLER_HINT}</Text>}
         </View>
       </ScrollView>
     );
@@ -31,9 +34,10 @@ export function MixerScreen() {
       <DeckPanel id="A" />
       <PhaseMeter />
       <CrossfaderBar />
+      <AutoDjBar />
       <DeckPanel id="B" />
-      <SamplerPanel />
-      <Text style={styles.hint}>{SAMPLER_HINT}</Text>
+      {!compact && <SamplerPanel />}
+      {!compact && <Text style={styles.hint}>{SAMPLER_HINT}</Text>}
     </ScrollView>
   );
 }

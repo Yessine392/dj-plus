@@ -8,6 +8,7 @@ import { MixerScreen } from './src/screens/MixerScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
 import { MidiScreen } from './src/screens/MidiScreen';
 import { useMidi } from './src/midi/midi';
+import './src/autodj';
 import { useApp } from './src/store';
 import { colors } from './src/ui/theme';
 import { useFileDrop } from './src/ui/useFileDrop';
@@ -19,6 +20,8 @@ export default function App() {
   const historyOpen = useApp((s) => s.historyOpen);
   const played = useApp((s) => s.history.length);
   const midi = useMidi();
+  const autoDj = useApp((s) => s.autoDj);
+  const compact = useApp((s) => s.compact);
   useKeyboard();
   useFileDrop();
   useEffect(() => {
@@ -35,6 +38,18 @@ export default function App() {
           DJ <Text style={{ color: colors.deckB }}>+</Text>
         </Text>
         <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Pressable style={styles.rec} onPress={() => useApp.getState().setCompact(!compact)}>
+            <Text style={styles.recText}>{compact ? '⊞' : '⊟'}</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.rec, autoDj && { borderColor: colors.play, backgroundColor: '#4ade8022' }]}
+            onPress={() => {
+              void engine.resume();
+              useApp.getState().setAutoDj(!autoDj);
+            }}
+          >
+            <Text style={[styles.recText, autoDj && { color: colors.play }]}>AUTO DJ</Text>
+          </Pressable>
           {midi.supported && (
             <Pressable style={[styles.rec, midi.inputs.length > 0 && { borderColor: colors.play }]} onPress={() => midi.setOpen(true)}>
               <Text style={styles.recText}>MIDI</Text>

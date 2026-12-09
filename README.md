@@ -58,6 +58,9 @@ Le moteur audio (`react-native-audio-api`) est un module natif : l'app ne tourne
 - **Pads à modes** : HOT CUE (8 hot cues), BOUCLE (½ à 16 temps, ½ / ×2), ROLL (maintenir : boucle 1/16 à 8 temps, puis retour là où le morceau en serait), SAUT (±½ à ±16 temps)
 - **SPIN** : retour arrière façon vinyle (le disque repart en arrière et s'arrête)
 - **FLANGER** (balayage sur 2 mesures) et **TRANS** (coupures calées sur le temps) ; **TEMPS FX** règle la durée de l'écho et du TRANS (1/8 à 1 temps)
+- **AUTO DJ** : enchaîne tout seul. Il prend d'abord la file d'attente (bouton + dans la bibliothèque), sinon le meilleur morceau pas encore joué (tonalité compatible et tempo proche), le cale sur le temps et fait la transition 16 temps avant la fin. Bouton « Autre ⏭ » pour changer le prochain morceau.
+- **Cues mémorisés** : le point de cue et les 8 hot cues sont gardés pour chaque morceau
+- **Mode compact** (⊟) : cache pads, effets et sampler sur les petits écrans
 - **Contrôleur MIDI** (version web, Chrome / Edge / Opera) : bouton MIDI, puis « Apprendre » et toucher le bouton ou potard du contrôleur. Lecture, cue, sync, 8 hot cues, boucle, brake, volume, tempo, EQ, filtre, écho, crossfader, master et sampler. La configuration est gardée et le contrôleur se reconnecte tout seul.
 - **Clavier (ordinateur)** : deck A `Q` lecture, `W` cue, `A` sync, `1`–`4` hot cues, `E`/`R` nudge ; deck B `P`, `O`, `L`, `7`–`0`, `U`/`I` nudge ; flèches gauche/droite pour le crossfader, flèche bas pour le centrer, flèche haut pour AUTO ; sampler `Z` `X` `C` `V` `B` `N` ; brake `S` (A) et `K` (B)
 

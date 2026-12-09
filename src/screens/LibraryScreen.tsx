@@ -146,6 +146,9 @@ function LocalTab({ target, tracks, onImport, onPick }: { target: DeckId; tracks
   const played = useApp((s) => s.played);
   const analysing = useApp((s) => s.analysing);
   const remove = useApp((s) => s.removeFromLibrary);
+  const queue = useApp((s) => s.queue);
+  const enqueue = useApp((s) => s.enqueue);
+  const dequeue = useApp((s) => s.dequeue);
   const [q, setQ] = useState('');
   const [sort, setSort] = useState<SortBy>('added');
   const other = engine.other(target);
@@ -226,10 +229,19 @@ function LocalTab({ target, tracks, onImport, onPick }: { target: DeckId; tracks
             </View>
             <Text style={styles.bpm}>{item.bpm ? item.bpm.toFixed(0) : analysis[item.id] ? '—' : '…'}</Text>
             <KeyBadge code={item.key ?? null} against={ref?.key} showName={false} size="sm" />
+            <Pressable
+              hitSlop={8}
+              style={[styles.queueBtn, queue.includes(item.id) && { borderColor: colors.play }]}
+              onPress={() => (queue.includes(item.id) ? dequeue(item.id) : enqueue(item.id))}
+            >
+              <Text style={[styles.queueText, queue.includes(item.id) && { color: colors.play }]}>
+                {queue.includes(item.id) ? queue.indexOf(item.id) + 1 : '+'}
+              </Text>
+            </Pressable>
           </Pressable>
         )}
       />
-      {local.length > 0 && <Text style={[styles.rowSub, { textAlign: 'center' }]}>Appui long sur un morceau pour le retirer · ✓ = déjà joué</Text>}
+      {local.length > 0 && <Text style={[styles.rowSub, { textAlign: 'center' }]}>Appui long pour retirer · ✓ = déjà joué · + = file d’attente de l’AUTO DJ</Text>}
     </View>
   );
 }
@@ -270,6 +282,8 @@ const styles = StyleSheet.create({
   chip: { paddingHorizontal: 10, height: 30, borderRadius: 15, borderWidth: 1, borderColor: colors.panelHi, justifyContent: 'center' },
   chipOn: { backgroundColor: colors.panelHi, borderColor: colors.dim },
   chipText: { color: colors.text, fontSize: 12, fontWeight: '600' },
+  queueBtn: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: colors.panelHi, alignItems: 'center', justifyContent: 'center' },
+  queueText: { color: colors.text, fontWeight: '800', fontSize: 12 },
   analysing: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   trackRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.panelHi },
   bpm: { color: colors.text, fontVariant: ['tabular-nums'], fontWeight: '700', width: 34, textAlign: 'right' },

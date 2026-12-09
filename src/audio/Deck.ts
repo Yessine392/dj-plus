@@ -244,7 +244,14 @@ export class Deck {
 
   /** Analysis results, for the library cache. */
   get analysis(): TrackAnalysis {
-    return { bpm: this.bpm, firstBeat: this.firstBeat, key: this.key, duration: this.duration };
+    return {
+      bpm: this.bpm,
+      firstBeat: this.firstBeat,
+      key: this.key,
+      duration: this.duration,
+      cuePoint: this.cuePoint,
+      hotCues: this.hotCues.some((c) => c !== null) ? [...this.hotCues] : undefined,
+    };
   }
 
   async load(track: TrackInfo, cached?: TrackAnalysis | null): Promise<void> {
@@ -282,8 +289,10 @@ export class Deck {
     this.autoGainDb = gain;
     this.applyGain();
     const firstBeat = a.firstBeat;
-    this.cuePoint = firstBeat;
-    this.anchorPos = firstBeat;
+    // Markers saved from a previous set come back with the track.
+    this.cuePoint = a.cuePoint ?? firstBeat;
+    this.anchorPos = this.cuePoint;
+    if (a.hotCues) this.hotCues = Array.from({ length: HOT_CUES }, (_, i) => a.hotCues?.[i] ?? null);
     this.updateEchoTime();
   }
 

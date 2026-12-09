@@ -24,6 +24,15 @@ export interface HistoryEntry {
 }
 
 interface AppState {
+  /** Track ids queued for the Auto DJ (played first, before automatic picks). */
+  queue: string[];
+  autoDj: boolean;
+  /** Hides pads and FX on small screens. */
+  compact: boolean;
+  enqueue: (id: string) => void;
+  dequeue: (id: string) => void;
+  setAutoDj: (on: boolean) => void;
+  setCompact: (on: boolean) => void;
   history: HistoryEntry[];
   historyOpen: boolean;
   setHistoryOpen: (open: boolean) => void;
@@ -57,6 +66,8 @@ const blank: DeckUi = { loading: false, error: null, version: 0 };
 
 let fadeRaf: ReturnType<typeof setTimeout> | null = null;
 let queueRunning = false;
+const markerSig: Partial<Record<DeckId, string>> = {};
+const sigOf = (d: Deck) => `${d.track?.id}|${d.cuePoint.toFixed(3)}|${d.hotCues.join(',')}`;
 
 export const useApp = create<AppState>((set, get) => {
   const persist = () => {
@@ -106,6 +117,13 @@ export const useApp = create<AppState>((set, get) => {
   };
 
   return {
+    queue: [],
+    autoDj: false,
+    compact: false,
+    enqueue: (id) => set((s) => (s.queue.includes(id) ? s : { queue: [...s.queue, id] })),
+    dequeue: (id) => set((s) => ({ queue: s.queue.filter((q) => q !== id) })),
+    setAutoDj: (on) => set({ autoDj: on }),
+    setCompact: (on) => set({ compact: on }),
     history: [],
     historyOpen: false,
     setHistoryOpen: (open) => set({ historyOpen: open }),
@@ -153,8 +171,17 @@ export const useApp = create<AppState>((set, get) => {
       persist();
     },
     openLibrary: (deck) => set({ libraryOpenFor: deck }),
-    touch: (id) =>
-      set((s) => ({ decks: { ...s.decks, [id]: { ...s.decks[id], version: s.decks[id].version + 1 } } })),
+    touch: (id) => {
+      set((s) => ({ decks: { ...s.decks, [id]: { ...s.decks[id], version: s.decks[id].version + 1 } } }));
+      // Remember cue / hot cues as soon as they change.
+      const d = engine.deck(id);
+      if (!d.track) return;
+      const sig = sigOf(d);
+      if (markerSig[id] !== sig) {
+        markerSig[id] = sig;
+        setAnalysis(d.track.id, d.analysis);
+      }
+    },
     loadTrack: async (id, track) => {
       const patch = (p: Partial<DeckUi>) =>
         set((s) => ({ decks: { ...s.decks, [id]: { ...s.decks[id], ...p, version: s.decks[id].version + 1 } } }));
@@ -165,6 +192,7 @@ export const useApp = create<AppState>((set, get) => {
         await engine.deck(id).load(track, cached && cached.bpm > 0 ? cached : null);
         const deck = engine.deck(id);
         if (deck.track?.id === track.id) {
+          markerSig[id] = sigOf(deck);
           setAnalysis(track.id, deck.analysis);
           set((s) => ({ played: { ...s.played, [track.id]: true } }));
         }

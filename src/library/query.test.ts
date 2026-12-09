@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matchesQuery, queryLibrary, type LibItem } from './query.ts';
+import { matchesQuery, pickNext, queryLibrary, type LibItem } from './query.ts';
 
 const lib: LibItem[] = [
   { id: '1', title: 'Désert', artist: 'Émile', addedAt: 1, bpm: 124, key: '8A' },
@@ -27,4 +27,12 @@ test('compatible filter keeps harmonic tracks at a close tempo, best first', () 
   const ids = queryLibrary(lib, { compatibleWith: { bpm: 126, key: '8A' } }).map((t) => t.id);
   // 1: same key; 2: +1; 4: relative major at half tempo (64*2=128); 3: clashes and too fast; 5: unknown kept last
   assert.deepEqual(ids, ['1', '2', '4', '5']);
+});
+
+test('pickNext prefers a compatible unplayed track, then the closest', () => {
+  const target = { bpm: 124, key: '8A' };
+  assert.equal(pickNext(lib, target, new Set(['1']))?.id, '2');
+  assert.equal(pickNext(lib, target, new Set(['1', '2', '4', '5']))?.id, '3');
+  assert.equal(pickNext(lib, null, new Set(['1']))?.id, '2');
+  assert.equal(pickNext(lib, target, new Set(lib.map((t) => t.id))), null);
 });

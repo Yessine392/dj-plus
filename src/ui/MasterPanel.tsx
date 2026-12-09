@@ -7,6 +7,7 @@ import { Knob } from './Knob';
 import { Slider } from './Slider';
 import { colors, deckColor } from './theme';
 import type { Deck } from '../audio/Deck';
+import { skipNext } from '../autodj';
 import { useFrame } from './useFrame';
 
 /** Crossfader + automatic transition. */
@@ -92,6 +93,37 @@ function BeatLights({ deck }: { deck: Deck }) {
   );
 }
 
+/** Auto DJ status: what comes next, with a skip button. */
+export function AutoDjBar() {
+  const on = useApp((s) => s.autoDj);
+  const queue = useApp((s) => s.queue.length);
+  const crossfader = useApp((s) => s.crossfader);
+  useApp((s) => s.decks.A.version + s.decks.B.version);
+  useFrame(on, 2);
+  if (!on) return null;
+  const nextId = crossfader <= 0 ? 'B' : 'A';
+  const next = engine.deck(nextId);
+  const live = engine.deck(nextId === 'A' ? 'B' : 'A');
+  const beat = live.currentBpm > 0 ? 60 / live.currentBpm : 0.5;
+  const mixIn = Math.max(0, live.remaining - 16 * beat);
+  return (
+    <View style={styles.autodj}>
+      <Text style={[styles.autodjText, { color: colors.play, fontWeight: '800' }]}>AUTO DJ</Text>
+      <Text style={styles.autodjText} numberOfLines={1}>
+        {next.track && !next.isPlaying
+          ? `Suivant sur ${nextId} : ${next.track.title}${next.currentKey ? ` · ${next.currentKey}` : ''}${next.bpm ? ` · ${next.bpm.toFixed(0)} BPM` : ''}${live.isPlaying ? ` · mix dans ${Math.ceil(mixIn)} s` : ''}`
+          : next.isPlaying && live.isPlaying
+            ? 'Transition en cours…'
+            : 'Choix du prochain morceau…'}
+        {queue ? ` · ${queue} en file` : ''}
+      </Text>
+      <Pressable style={styles.skip} onPress={() => void skipNext()}>
+        <Text style={styles.autodjText}>Autre ⏭</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 /** Sampler pads + sampler and master volume. */
 export function SamplerPanel() {
   const sampler = engine.sampler;
@@ -162,6 +194,9 @@ const styles = StyleSheet.create({
   padText: { color: colors.text, fontWeight: '800', fontSize: 11 },
   key: { color: colors.dim, fontSize: 9 },
   knobs: { flexDirection: 'column', gap: 2 },
+  autodj: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: '#4ade8055' },
+  autodjText: { color: colors.text, fontSize: 12, flexShrink: 1 },
+  skip: { marginLeft: 'auto', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: colors.panelHi },
   phase: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
   lights: { flexDirection: 'row', gap: 3 },
   light: { width: 10, height: 10, borderRadius: 2, borderWidth: 1 },

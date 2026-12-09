@@ -77,3 +77,17 @@ export function queryLibrary<T extends LibItem>(
   };
   return [...out].sort(cmp[sort]);
 }
+
+/**
+ * Auto DJ choice: the next track to play after `target`, skipping `exclude`
+ * (already played / on a deck). Prefers harmonic + tempo-compatible tracks,
+ * falls back to the closest one by mix score.
+ */
+export function pickNext<T extends LibItem>(items: T[], target: MixTarget | null, exclude: Set<string>): T | null {
+  const pool = items.filter((t) => !exclude.has(t.id));
+  if (!pool.length) return null;
+  if (!target) return pool[0];
+  const compatible = queryLibrary(pool, { compatibleWith: target });
+  if (compatible.length) return compatible[0];
+  return [...pool].sort((a, b) => mixScore(a, target) - mixScore(b, target))[0];
+}
