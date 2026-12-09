@@ -1,5 +1,5 @@
 import { StatusBar } from 'expo-status-bar';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Modal, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import { formatTime } from './src/audio/analysis';
 import { engine } from './src/audio/engine';
@@ -15,6 +15,9 @@ export default function App() {
   const libraryOpen = useApp((s) => s.libraryOpenFor !== null);
   useKeyboard();
   useFileDrop();
+  useEffect(() => {
+    void useApp.getState().hydrate();
+  }, []);
   return (
     <SafeAreaView style={styles.root}>
       <StatusBar style="light" />

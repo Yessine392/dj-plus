@@ -9,7 +9,9 @@ import { Slider } from './Slider';
 import { Meter } from './Meter';
 import { Waveform } from './Waveform';
 import { ZoomWaveform } from './ZoomWaveform';
-import { colors, deckColor } from './theme';
+import { colors, deckColor, harmonyColors } from './theme';
+import { KeyBadge } from './KeyBadge';
+import { harmony, HARMONY_LABEL } from '../audio/key';
 import { useFrame } from './useFrame';
 
 const TEMPO_RANGES = [0.08, 0.16, 0.5];
@@ -29,7 +31,16 @@ export function DeckPanel({ id }: { id: DeckId }) {
   const [filter, setFilter] = useState(0);
   const [echo, setEcho] = useState(0);
   const [reverb, setReverb] = useState(0);
+  const saveAnalysis = useApp((s) => s.saveDeckAnalysis);
+  const [tapped, setTapped] = useState(0);
   useFrame(deck.isPlaying);
+  const other = engine.other(id);
+  const myKey = deck.currentKey;
+  const otherKey = other.track ? other.currentKey : null;
+  const h = myKey && otherKey ? harmony(otherKey, myKey) : null;
+  // Last 30 s of a playing track: warn so the next mix starts in time.
+  const ending = deck.isPlaying && deck.duration > 0 && deck.remaining < 30;
+  const blink = ending && Math.floor(Date.now() / 400) % 2 === 0;
 
   const color = deckColor(id);
   const dur = deck.duration || 1;
@@ -48,7 +59,7 @@ export function DeckPanel({ id }: { id: DeckId }) {
   };
 
   return (
-    <View style={[styles.deck, { borderColor: color }]}>
+    <View style={[styles.deck, { borderColor: blink ? colors.danger : color }]}>
       <Pressable style={styles.header} onPress={() => openLibrary(id)}>
         <Text style={[styles.deckId, { color }]}>{id}</Text>
         <View style={{ flex: 1 }}>
@@ -61,11 +72,40 @@ export function DeckPanel({ id }: { id: DeckId }) {
         </View>
         <View style={{ alignItems: 'flex-end' }}>
           <Text style={[styles.bpm, { color }]}>{deck.bpm ? deck.currentBpm.toFixed(1) : '--.-'}</Text>
-          <Text style={styles.small}>
+          <Text style={[styles.small, ending && { color: colors.danger, fontWeight: '800' }]}>
             {formatTime(pos)} / -{formatTime(deck.duration - pos)}
           </Text>
         </View>
       </Pressable>
+
+      {deck.track && !ui.loading && (
+        <View style={styles.tools}>
+          <KeyBadge code={myKey} against={otherKey} />
+          {h && <Text style={[styles.small, { color: harmonyColors[h] }]}>{HARMONY_LABEL[h]}</Text>}
+          <View style={{ flex: 1 }} />
+          <Pressable style={styles.tool} onPress={act(() => { deck.setBpm(deck.bpm / 2); saveAnalysis(id); })}>
+            <Text style={styles.toolText}>÷2</Text>
+          </Pressable>
+          <Pressable style={styles.tool} onPress={act(() => { deck.setBpm(deck.bpm * 2); saveAnalysis(id); })}>
+            <Text style={styles.toolText}>×2</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.tool, tapped > 0 && { borderColor: color }]}
+            onPress={act(() => {
+              if (deck.tap()) saveAnalysis(id);
+              setTapped((n) => n + 1);
+            })}
+          >
+            <Text style={styles.toolText}>TAP</Text>
+          </Pressable>
+          <Pressable style={styles.tool} onPressIn={() => deck.nudge(-1)} onPressOut={() => deck.nudge(0)}>
+            <Text style={styles.toolText}>◀︎</Text>
+          </Pressable>
+          <Pressable style={styles.tool} onPressIn={() => deck.nudge(1)} onPressOut={() => deck.nudge(0)}>
+            <Text style={styles.toolText}>▶︎</Text>
+          </Pressable>
+        </View>
+      )}
 
       {ui.loading ? (
         <View style={styles.loading}>
@@ -213,7 +253,7 @@ export function DeckPanel({ id }: { id: DeckId }) {
         </View>
         <Knob label="REVERB" value={reverb} min={0} max={1} onChange={(v) => { deck.setReverb(v); setReverb(v); }} color={color} size={38} showKill={false} />
       </View>
-      <Text style={styles.hint}>Pads 1–4 : hot cues (appui long pour effacer) · 1/2/4/8 : boucle en temps</Text>
+      <Text style={styles.hint}>Pads 1–4 : hot cues (appui long pour effacer) · ⟳ : boucle en temps · ÷2 ×2 TAP : corriger le BPM · ◀︎ ▶︎ (maintenir) : caler à l'oreille</Text>
     </View>
   );
 }
@@ -247,6 +287,9 @@ const styles = StyleSheet.create({
   pad: { flex: 1, minWidth: 30, height: 38, borderRadius: 6, backgroundColor: colors.panelHi, alignItems: 'center', justifyContent: 'center' },
   padText: { color: colors.text, fontWeight: '700', fontSize: 13 },
   hint: { color: colors.dim, fontSize: 10 },
+  tools: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  tool: { minWidth: 34, height: 28, paddingHorizontal: 6, borderRadius: 6, backgroundColor: colors.panelHi, borderWidth: 1, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
+  toolText: { color: colors.text, fontSize: 12, fontWeight: '700' },
   fx: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   echoBeats: { flex: 1, flexDirection: 'row', gap: 4 },
   chip: { flex: 1, height: 30, borderRadius: 6, borderWidth: 1, borderColor: colors.panelHi, alignItems: 'center', justifyContent: 'center' },

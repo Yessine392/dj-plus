@@ -41,7 +41,14 @@ Le moteur audio (`react-native-audio-api`) est un module natif : l'app ne tourne
 - **REC** (version web) : enregistre le mix et le télécharge à l'arrêt
 - **Glisser-déposer** (version web) : déposer un fichier à gauche charge le deck A, à droite le deck B
 - **Installation** : sur le site, « Ajouter à l'écran d'accueil » installe DJ + comme une app
-- **Clavier (ordinateur)** : deck A `Q` lecture, `W` cue, `A` sync, `1`–`4` hot cues ; deck B `P`, `O`, `L`, `7`–`0` ; flèches gauche/droite pour le crossfader, flèche bas pour le centrer
+- **Tonalité automatique** (notation Camelot, ex. `8A` = La mineur) affichée sur chaque deck, avec un indicateur de compatibilité harmonique avec l'autre deck (vert = compatible, orange = montée d'énergie, rouge = dissonant). Sans key lock, la tonalité affichée suit le tempo.
+- **BPM plus précis** (recherche fine à 0,05 BPM près) et **correction** : `÷2`, `×2`, **TAP** (taper 4 fois sur le temps)
+- **Nudge** ◀ ▶ : maintenir pour ralentir/accélérer de 4 % et recaler les temps à l'oreille
+- **Alerte fin de morceau** : le deck clignote en rouge pendant les 30 dernières secondes
+- **Bibliothèque sauvegardée** (fichiers conservés après fermeture de l'app ou rechargement de la page), analyse BPM/tonalité en arrière-plan, **recherche** (sans tenir compte des accents), **tri** par date, titre, BPM ou tonalité, filtre **« Mixe avec A/B »** qui propose les morceaux compatibles (tonalité + tempo) avec ce qui joue sur l'autre deck, ✓ sur les morceaux déjà joués, appui long pour retirer un morceau
+- **Sampler** 6 pads (horn, sirène, laser, riser, kick, clap) générés par l'app ; appui long pour mettre ton propre son ; volumes **SAMPLER** et **MASTER**
+- **AUTO ⇄** : transition automatique du crossfader sur 16 temps
+- **Clavier (ordinateur)** : deck A `Q` lecture, `W` cue, `A` sync, `1`–`4` hot cues, `E`/`R` nudge ; deck B `P`, `O`, `L`, `7`–`0`, `U`/`I` nudge ; flèches gauche/droite pour le crossfader, flèche bas pour le centrer, flèche haut pour AUTO ; sampler `Z` `X` `C` `V` `B` `N`
 
 ## Version web
 

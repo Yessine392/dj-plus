@@ -130,7 +130,7 @@ export function detectBpm(
   let bpm = (60 * frameRate) / lag;
   while (bpm < minBpm) bpm *= 2;
   while (bpm >= maxBpm) bpm /= 2;
-  bpm = Math.round(bpm * 10) / 10;
+  bpm = refineBpm(onset, frameRate, bpm);
 
   // Beat phase: the offset within one beat period that collects the most onset energy.
   const period = (60 * frameRate) / bpm;
@@ -152,6 +152,46 @@ export function detectBpm(
 
   const confidence = Math.min(1, bestScore / ((total / count) * 4));
   return { bpm, firstBeat, confidence };
+}
+
+/**
+ * Fine tempo search around the autocorrelation estimate: tries tempos ±1.5 BPM in
+ * 0.05 steps and keeps the one whose beat comb (best phase) collects the most onset
+ * energy over the whole analysed window. Long windows make this precise to ~0.05 BPM,
+ * which matters for SYNC: 0.3 BPM of error drifts a full beat in a few minutes.
+ * Results within 0.12 of an integer are snapped to it (most dance music is).
+ */
+function refineBpm(onset: Float32Array, frameRate: number, bpm: number): number {
+  const n = onset.length;
+  // Light blur so a beat landing between two frames still counts.
+  const sm = new Float32Array(n);
+  for (let i = 0; i < n; i++) sm[i] = onset[i] + 0.5 * ((onset[i - 1] ?? 0) + (onset[i + 1] ?? 0));
+  let best = bpm;
+  let bestScore = -1;
+  for (let cand = bpm - 1.5; cand <= bpm + 1.5; cand += 0.05) {
+    const period = (60 * frameRate) / cand;
+    const phases = Math.ceil(period);
+    let candBest = 0;
+    for (let p = 0; p < phases; p += 1) {
+      let sc = 0;
+      let beats = 0;
+      for (let t = p; t < n; t += period) {
+        sc += sm[Math.round(t)] ?? 0;
+        beats++;
+      }
+      sc /= beats || 1;
+      if (sc > candBest) candBest = sc;
+    }
+    // Tiny preference for the original estimate on ties.
+    const score = candBest * (1 - Math.abs(cand - bpm) * 0.002);
+    if (score > bestScore) {
+      bestScore = score;
+      best = cand;
+    }
+  }
+  const rounded = Math.round(best);
+  if (Math.abs(best - rounded) <= 0.12) return rounded;
+  return Math.round(best * 10) / 10;
 }
 
 /** Constant-power crossfader curve. x in [-1, 1] (-1 = full A). */

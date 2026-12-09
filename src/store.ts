@@ -1,6 +1,8 @@
 import { create } from 'zustand';
-import type { DeckId, TrackInfo } from './audio/Deck';
+import { analyseSamples, type DeckId, type TrackInfo } from './audio/Deck';
+import { toMono } from './audio/analysis';
 import { engine } from './audio/engine';
+import { forgetTrack, loadPersisted, persistTrack, saveIndex, type TrackAnalysis } from './sources/persist';
 
 interface DeckUi {
   loading: boolean;
@@ -12,45 +14,172 @@ interface DeckUi {
 interface AppState {
   decks: Record<DeckId, DeckUi>;
   library: TrackInfo[];
+  /** BPM / key per track id (persisted). */
+  analysis: Record<string, TrackAnalysis>;
+  /** Track ids loaded on a deck during this session. */
+  played: Record<string, true>;
+  /** Track id currently analysed in the background. */
+  analysing: string | null;
+  hydrated: boolean;
   libraryOpenFor: DeckId | null;
   crossfader: number;
+  /** Crossfader animation in progress (AUTO button). */
+  autoFade: boolean;
+  hydrate: () => Promise<void>;
   addToLibrary: (tracks: TrackInfo[]) => void;
+  removeFromLibrary: (id: string) => void;
   openLibrary: (deck: DeckId | null) => void;
   loadTrack: (deck: DeckId, track: TrackInfo) => Promise<void>;
+  /** Saves a deck's (possibly corrected) BPM / grid / key to the cache. */
+  saveDeckAnalysis: (deck: DeckId) => void;
   touch: (deck: DeckId) => void;
   setCrossfader: (x: number) => void;
+  startAutoFade: () => void;
 }
 
 const blank: DeckUi = { loading: false, error: null, version: 0 };
 
-export const useApp = create<AppState>((set, get) => ({
-  decks: { A: blank, B: blank },
-  library: [],
-  libraryOpenFor: null,
-  crossfader: 0,
-  addToLibrary: (tracks) =>
-    set((s) => {
-      const known = new Set(s.library.map((t) => t.id));
-      return { library: [...s.library, ...tracks.filter((t) => !known.has(t.id))] };
-    }),
-  openLibrary: (deck) => set({ libraryOpenFor: deck }),
-  touch: (id) =>
-    set((s) => ({ decks: { ...s.decks, [id]: { ...s.decks[id], version: s.decks[id].version + 1 } } })),
-  loadTrack: async (id, track) => {
-    const patch = (p: Partial<DeckUi>) =>
-      set((s) => ({ decks: { ...s.decks, [id]: { ...s.decks[id], ...p, version: s.decks[id].version + 1 } } }));
-    patch({ loading: true, error: null });
+let fadeRaf: ReturnType<typeof setTimeout> | null = null;
+let queueRunning = false;
+
+export const useApp = create<AppState>((set, get) => {
+  const persist = () => {
+    const s = get();
+    saveIndex({ tracks: s.library, analysis: s.analysis });
+  };
+  const setAnalysis = (id: string, a: TrackAnalysis) => {
+    set((s) => ({ analysis: { ...s.analysis, [id]: a } }));
+    persist();
+  };
+
+  /** Analyses library tracks that have no BPM/key yet, one at a time. */
+  const runQueue = async () => {
+    if (queueRunning) return;
+    queueRunning = true;
     try {
-      await engine.resume();
-      await engine.deck(id).load(track);
-      patch({ loading: false });
-    } catch (e) {
-      patch({ loading: false, error: e instanceof Error ? e.message : String(e) });
+      for (;;) {
+        const s = get();
+        const next = s.library.find((t) => t.source === 'local' && !s.analysis[t.id]);
+        if (!next) break;
+        set({ analysing: next.id });
+        try {
+          const buf = await engine.decode(next.uri, next.headers);
+          const ch: Float32Array[] = [];
+          for (let c = 0; c < buf.numberOfChannels; c++) ch.push(buf.getChannelData(c));
+          // Let the UI breathe between decode and the CPU-heavy part.
+          await new Promise((r) => setTimeout(r, 30));
+          setAnalysis(next.id, analyseSamples(toMono(ch), buf.sampleRate));
+        } catch {
+          // Unreadable file: remember it so the queue doesn't loop on it.
+          setAnalysis(next.id, { bpm: 0, firstBeat: 0, key: null });
+        }
+        await new Promise((r) => setTimeout(r, 30));
+      }
+    } finally {
+      queueRunning = false;
+      set({ analysing: null });
     }
-    void get;
-  },
-  setCrossfader: (x) => {
-    engine.setCrossfader(x);
-    set({ crossfader: x });
-  },
-}));
+  };
+
+  return {
+    decks: { A: blank, B: blank },
+    library: [],
+    analysis: {},
+    played: {},
+    analysing: null,
+    hydrated: false,
+    libraryOpenFor: null,
+    crossfader: 0,
+    autoFade: false,
+    hydrate: async () => {
+      const p = await loadPersisted();
+      set((s) => {
+        const known = new Set(p.tracks.map((t) => t.id));
+        return {
+          hydrated: true,
+          library: [...p.tracks, ...s.library.filter((t) => !known.has(t.id))],
+          analysis: { ...p.analysis, ...s.analysis },
+        };
+      });
+      void runQueue();
+    },
+    addToLibrary: (tracks) => {
+      const known = new Set(get().library.map((t) => t.id));
+      const fresh = tracks.filter((t) => !known.has(t.id)).map((t, i) => ({ ...t, addedAt: t.addedAt ?? Date.now() + i }));
+      if (!fresh.length) return;
+      set((s) => ({ library: [...s.library, ...fresh] }));
+      void (async () => {
+        for (const t of fresh) {
+          const kept = await persistTrack(t);
+          if (kept.uri !== t.uri) set((s) => ({ library: s.library.map((x) => (x.id === t.id ? kept : x)) }));
+        }
+        persist();
+        void runQueue();
+      })();
+    },
+    removeFromLibrary: (id) => {
+      const t = get().library.find((x) => x.id === id);
+      if (!t) return;
+      set((s) => ({ library: s.library.filter((x) => x.id !== id) }));
+      void forgetTrack(t);
+      persist();
+    },
+    openLibrary: (deck) => set({ libraryOpenFor: deck }),
+    touch: (id) =>
+      set((s) => ({ decks: { ...s.decks, [id]: { ...s.decks[id], version: s.decks[id].version + 1 } } })),
+    loadTrack: async (id, track) => {
+      const patch = (p: Partial<DeckUi>) =>
+        set((s) => ({ decks: { ...s.decks, [id]: { ...s.decks[id], ...p, version: s.decks[id].version + 1 } } }));
+      patch({ loading: true, error: null });
+      try {
+        await engine.resume();
+        const cached = get().analysis[track.id];
+        await engine.deck(id).load(track, cached && cached.bpm > 0 ? cached : null);
+        const deck = engine.deck(id);
+        if (deck.track?.id === track.id) {
+          setAnalysis(track.id, deck.analysis);
+          set((s) => ({ played: { ...s.played, [track.id]: true } }));
+        }
+        patch({ loading: false });
+      } catch (e) {
+        patch({ loading: false, error: e instanceof Error ? e.message : String(e) });
+      }
+    },
+    saveDeckAnalysis: (id) => {
+      const deck = engine.deck(id);
+      if (deck.track) setAnalysis(deck.track.id, deck.analysis);
+    },
+    setCrossfader: (x) => {
+      engine.setCrossfader(x);
+      set({ crossfader: x });
+    },
+    startAutoFade: () => {
+      if (fadeRaf) {
+        clearTimeout(fadeRaf);
+        fadeRaf = null;
+        set({ autoFade: false });
+        return;
+      }
+      const from = get().crossfader;
+      const to = from <= 0 ? 1 : -1;
+      // Fade over 16 beats of the deck we are leaving (8 s if no tempo).
+      const leaving = engine.deck(to > 0 ? 'A' : 'B');
+      const bpm = leaving.isPlaying && leaving.currentBpm > 0 ? leaving.currentBpm : 0;
+      const ms = bpm ? (16 * 60000) / bpm : 8000;
+      const t0 = Date.now();
+      set({ autoFade: true });
+      const step = () => {
+        const k = Math.min(1, (Date.now() - t0) / ms);
+        // Ease in-out so the start and end of the blend are gentle.
+        const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+        get().setCrossfader(from + (to - from) * e);
+        if (k < 1) fadeRaf = setTimeout(step, 33);
+        else {
+          fadeRaf = null;
+          set({ autoFade: false });
+        }
+      };
+      step();
+    },
+  };
+});

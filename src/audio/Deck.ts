@@ -10,6 +10,8 @@ import type {
   GainNode,
 } from 'react-native-audio-api';
 import { computeWaveform, detectBpm, toMono } from './analysis';
+import { detectKey, rateToSemitones, transpose } from './key';
+import type { TrackAnalysis } from '../sources/persist';
 
 export type DeckId = 'A' | 'B';
 
@@ -23,6 +25,8 @@ export interface TrackInfo {
   /** Extra headers needed to fetch the audio (e.g. SoundCloud OAuth). */
   headers?: Record<string, string>;
   artworkUrl?: string;
+  /** epoch ms, when added to the library. */
+  addedAt?: number;
 }
 
 export type EqBand = 'low' | 'mid' | 'high';
@@ -61,6 +65,8 @@ export class Deck {
   detail: Float32Array = new Float32Array(0);
   bpm = 0;
   firstBeat = 0;
+  /** Camelot key of the original recording, null if unknown. */
+  key: string | null = null;
   cuePoint = 0;
   rate = 1;
   keyLock = true;
@@ -81,6 +87,9 @@ export class Deck {
   /** ctx.currentTime when playback (re)started or the rate last changed. */
   private startedAt = 0;
   private loadToken = 0;
+  /** Temporary pitch bend (nudge) multiplier on top of `rate`. */
+  private bend = 1;
+  private taps: number[] = [];
 
   constructor(id: DeckId, ctx: AudioContext, output: AudioNode) {
     this.id = id;
@@ -149,7 +158,7 @@ export class Deck {
   /** Current position in track seconds. */
   get position(): number {
     if (!this.playing) return this.anchorPos;
-    let pos = this.anchorPos + (this.ctx.currentTime - this.startedAt) * this.rate;
+    let pos = this.anchorPos + (this.ctx.currentTime - this.startedAt) * this.rate * this.bend;
     const l = this.loop;
     if (l && this.anchorPos < l.end + 0.01 && pos >= l.end) {
       pos = l.start + ((pos - l.start) % (l.end - l.start));
@@ -162,7 +171,23 @@ export class Deck {
     return this.bpm * this.rate;
   }
 
-  async load(track: TrackInfo): Promise<void> {
+  /** Key as heard: without key lock, changing the tempo also transposes. */
+  get currentKey(): string | null {
+    if (!this.key) return null;
+    return this.keyLock ? this.key : transpose(this.key, rateToSemitones(this.rate));
+  }
+
+  /** Seconds left before the end of the track. */
+  get remaining() {
+    return Math.max(0, this.duration - this.position);
+  }
+
+  /** Analysis results, for the library cache. */
+  get analysis(): TrackAnalysis {
+    return { bpm: this.bpm, firstBeat: this.firstBeat, key: this.key, duration: this.duration };
+  }
+
+  async load(track: TrackInfo, cached?: TrackAnalysis | null): Promise<void> {
     const token = ++this.loadToken;
     this.stopSource();
     this.playing = false;
@@ -180,12 +205,15 @@ export class Deck {
     const mono = toMono(channels);
     this.waveform = computeWaveform(mono, 800);
     this.detail = computeWaveform(mono, Math.max(1, Math.round(buffer.duration * DETAIL_RATE)));
-    const { bpm, firstBeat } = detectBpm(mono, buffer.sampleRate);
+    const a = cached ?? analyseSamples(mono, buffer.sampleRate);
 
     this.buffer = buffer;
     this.track = track;
-    this.bpm = bpm;
-    this.firstBeat = firstBeat;
+    this.bpm = a.bpm;
+    this.firstBeat = a.firstBeat;
+    this.key = a.key;
+    this.taps = [];
+    const firstBeat = a.firstBeat;
     this.cuePoint = firstBeat;
     this.anchorPos = firstBeat;
     this.updateEchoTime();
@@ -196,7 +224,7 @@ export class Deck {
     if (this.anchorPos >= this.duration) this.anchorPos = 0;
     const src = this.ctx.createBufferSource({ pitchCorrection: this.keyLock });
     src.buffer = this.buffer;
-    src.playbackRate.value = this.rate;
+    src.playbackRate.value = this.rate * this.bend;
     if (this.loop) {
       src.loop = true;
       src.loopStart = this.loop.start;
@@ -263,8 +291,48 @@ export class Deck {
     this.anchorPos = this.position;
     this.startedAt = this.ctx.currentTime;
     this.rate = rate;
-    if (this.source) this.source.playbackRate.value = rate;
+    if (this.source) this.source.playbackRate.value = rate * this.bend;
     this.updateEchoTime();
+  }
+
+  /**
+   * Pitch bend while a nudge button is held: -1 slows down, +1 speeds up, 0 releases.
+   * Used to fix the phase by ear without touching the tempo fader.
+   */
+  nudge(dir: -1 | 0 | 1) {
+    this.anchorPos = this.position;
+    this.startedAt = this.ctx.currentTime;
+    this.bend = 1 + dir * 0.04;
+    if (this.source) this.source.playbackRate.value = this.rate * this.bend;
+  }
+
+  /** Corrects the detected tempo (e.g. x2 / ÷2 when detection picked the wrong octave). */
+  setBpm(bpm: number) {
+    if (!this.buffer || bpm <= 0) return;
+    this.bpm = Math.round(bpm * 10) / 10;
+    this.firstBeat = this.firstBeat % (60 / this.bpm);
+    this.updateEchoTime();
+  }
+
+  /**
+   * Tap tempo: tap on the beat 4+ times. Sets the BPM from the average interval
+   * and anchors the beat grid on the last tap.
+   */
+  tap(): boolean {
+    if (!this.buffer) return false;
+    const now = Date.now();
+    if (this.taps.length && now - this.taps[this.taps.length - 1] > 2000) this.taps = [];
+    this.taps.push(now);
+    if (this.taps.length > 8) this.taps.shift();
+    if (this.taps.length < 4) return false;
+    const intervals = this.taps.slice(1).map((t, i) => t - this.taps[i]);
+    const avg = intervals.reduce((a, b) => a + b, 0) / intervals.length;
+    const heardBpm = 60000 / avg;
+    this.bpm = Math.round((heardBpm / this.rate) * 10) / 10;
+    const beat = 60 / this.bpm;
+    this.firstBeat = ((this.position % beat) + beat) % beat;
+    this.updateEchoTime();
+    return true;
   }
 
   /** Echo wet/feedback amount, 0..1. */
@@ -434,6 +502,13 @@ export class Deck {
 }
 
 export const DETAIL_RATE = 100;
+
+/** BPM, beat grid and key of a decoded track. */
+export function analyseSamples(mono: Float32Array, sampleRate: number): TrackAnalysis {
+  const { bpm, firstBeat } = detectBpm(mono, sampleRate);
+  const { key } = detectKey(mono, sampleRate);
+  return { bpm, firstBeat, key, duration: mono.length / sampleRate };
+}
 
 function makeImpulse(ctx: AudioContext, seconds: number) {
   const rate = ctx.sampleRate;

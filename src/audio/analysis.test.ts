@@ -21,6 +21,18 @@ for (const bpm of [90, 120, 128, 140, 174]) {
   });
 }
 
+for (const bpm of [124, 126, 128, 172]) {
+  test(`detectBpm is precise for ${bpm} BPM`, () => {
+    const r = detectBpm(clickTrack(bpm, 60), 44100);
+    assert.ok(Math.abs(r.bpm - bpm) <= 0.1, `expected ${bpm}, got ${r.bpm}`);
+  });
+}
+
+test('detectBpm keeps fractional tempos', () => {
+  const r = detectBpm(clickTrack(122.5, 60), 44100);
+  assert.ok(Math.abs(r.bpm - 122.5) <= 0.15, `got ${r.bpm}`);
+});
+
 test('detectBpm returns beat phase close to first click', () => {
   const r = detectBpm(clickTrack(120, 30), 44100);
   assert.ok(Math.abs(r.firstBeat - 0.25) < 0.03, `firstBeat=${r.firstBeat}`);
