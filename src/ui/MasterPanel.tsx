@@ -5,7 +5,8 @@ import { pickLocalTracks } from '../sources/local';
 import { useApp } from '../store';
 import { Knob } from './Knob';
 import { Slider } from './Slider';
-import { colors } from './theme';
+import { colors, deckColor } from './theme';
+import type { Deck } from '../audio/Deck';
 import { useFrame } from './useFrame';
 
 /** Crossfader + automatic transition. */
@@ -33,6 +34,60 @@ export function CrossfaderBar() {
       <Pressable style={[styles.auto, autoFade && { backgroundColor: colors.cue }]} onPress={startAutoFade}>
         <Text style={[styles.autoText, autoFade && { color: '#000' }]}>AUTO{'\n'}⇄</Text>
       </Pressable>
+    </View>
+  );
+}
+
+/**
+ * Beat-matching helper: the beat of the bar each deck is on (4 lights), and how far
+ * apart their beats are (needle left = B late, right = B early). Centre = in phase.
+ */
+export function PhaseMeter() {
+  const a = engine.deck('A');
+  const b = engine.deck('B');
+  useFrame(a.isPlaying || b.isPlaying);
+  useApp((s) => s.decks.A.version + s.decks.B.version);
+  if (!a.track || !b.track || a.bpm <= 0 || b.bpm <= 0) return null;
+  const both = a.isPlaying && b.isPlaying;
+  let diff = b.beatPhase() - a.beatPhase();
+  if (diff > 0.5) diff -= 1;
+  if (diff < -0.5) diff += 1;
+  const ms = Math.round(diff * (60000 / a.currentBpm));
+  const inPhase = Math.abs(diff) < 0.04;
+  const tempoOk = Math.abs(a.currentBpm - b.currentBpm) < 0.05 || Math.abs(a.currentBpm / 2 - b.currentBpm) < 0.05 || Math.abs(a.currentBpm * 2 - b.currentBpm) < 0.05;
+  return (
+    <View style={styles.phase}>
+      <BeatLights deck={a} />
+      <View style={styles.phaseTrack}>
+        <View style={styles.phaseCentre} />
+        {both && (
+          <View
+            style={[
+              styles.needle,
+              { left: `${50 + diff * 100}%`, backgroundColor: inPhase ? colors.play : Math.abs(diff) < 0.12 ? colors.cue : colors.danger },
+            ]}
+          />
+        )}
+        <Text style={styles.phaseText}>
+          {both ? (inPhase ? 'calés ✓' : `${ms > 0 ? '+' : ''}${ms} ms`) : 'phase'}
+          {tempoOk ? '' : ' · tempo ≠'}
+        </Text>
+      </View>
+      <BeatLights deck={b} />
+    </View>
+  );
+}
+
+function BeatLights({ deck }: { deck: Deck }) {
+  const beat = 60 / deck.bpm;
+  const n = Math.floor((deck.position - deck.firstBeat) / beat + 0.0001);
+  const inBar = ((n % 4) + 4) % 4;
+  const c = deckColor(deck.id);
+  return (
+    <View style={styles.lights}>
+      {[0, 1, 2, 3].map((i) => (
+        <View key={i} style={[styles.light, { borderColor: c }, deck.isPlaying && i === inBar && { backgroundColor: c }]} />
+      ))}
     </View>
   );
 }
@@ -109,4 +164,11 @@ const styles = StyleSheet.create({
   padText: { color: colors.text, fontWeight: '800', fontSize: 11 },
   key: { color: colors.dim, fontSize: 9 },
   knobs: { flexDirection: 'column', gap: 2 },
+  phase: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
+  lights: { flexDirection: 'row', gap: 3 },
+  light: { width: 10, height: 10, borderRadius: 2, borderWidth: 1 },
+  phaseTrack: { flex: 1, height: 18, borderRadius: 4, backgroundColor: colors.panel, justifyContent: 'center', overflow: 'hidden' },
+  phaseCentre: { position: 'absolute', left: '50%', width: 1, top: 0, bottom: 0, backgroundColor: colors.dim },
+  needle: { position: 'absolute', width: 4, marginLeft: -2, top: 2, bottom: 2, borderRadius: 2 },
+  phaseText: { color: colors.dim, fontSize: 10, textAlign: 'center', fontVariant: ['tabular-nums'] },
 });

@@ -48,7 +48,14 @@ Le moteur audio (`react-native-audio-api`) est un module natif : l'app ne tourne
 - **Bibliothèque sauvegardée** (fichiers conservés après fermeture de l'app ou rechargement de la page), analyse BPM/tonalité en arrière-plan, **recherche** (sans tenir compte des accents), **tri** par date, titre, BPM ou tonalité, filtre **« Mixe avec A/B »** qui propose les morceaux compatibles (tonalité + tempo) avec ce qui joue sur l'autre deck, ✓ sur les morceaux déjà joués, appui long pour retirer un morceau
 - **Sampler** 6 pads (horn, sirène, laser, riser, kick, clap) générés par l'app ; appui long pour mettre ton propre son ; volumes **SAMPLER** et **MASTER**
 - **AUTO ⇄** : transition automatique du crossfader sur 16 temps
-- **Clavier (ordinateur)** : deck A `Q` lecture, `W` cue, `A` sync, `1`–`4` hot cues, `E`/`R` nudge ; deck B `P`, `O`, `L`, `7`–`0`, `U`/`I` nudge ; flèches gauche/droite pour le crossfader, flèche bas pour le centrer, flèche haut pour AUTO ; sampler `Z` `X` `C` `V` `B` `N`
+- **Waveform en couleurs** : basses dans la couleur du deck, médiums en ambre, aigus en blanc (on voit d'un coup d'œil où sont le kick, les voix, les charlestons)
+- **Volume automatique** : chaque morceau est égalisé au chargement (TRIM·A), le bouton **TRIM** ajuste par-dessus (±12 dB)
+- **Beat jump** ◀4 ◀1 1▶ 4▶ (déplace aussi la boucle active), **boucle ½ / ×2**, **Q** quantize (hot cues calés sur le temps, sans casser la phase)
+- **BRAKE** : arrêt façon vinyle
+- **Indicateur de phase** entre les decks : 4 témoins de temps par deck et une aiguille qui montre l'écart en ms (vert = calés)
+- **SET** : historique du set (ordre, heure, BPM, tonalité) et export de la tracklist (copie + fichier .txt sur le web, partage sur téléphone)
+- **Fluidité** : seules les waveforms, le temps et les VU-mètres sont redessinés pendant la lecture
+- **Clavier (ordinateur)** : deck A `Q` lecture, `W` cue, `A` sync, `1`–`4` hot cues, `E`/`R` nudge ; deck B `P`, `O`, `L`, `7`–`0`, `U`/`I` nudge ; flèches gauche/droite pour le crossfader, flèche bas pour le centrer, flèche haut pour AUTO ; sampler `Z` `X` `C` `V` `B` `N` ; brake `S` (A) et `K` (B)
 
 ## Version web
 

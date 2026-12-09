@@ -1,10 +1,12 @@
 import { memo, useMemo, useState } from 'react';
 import { Pressable, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
-import { colors } from './theme';
+import type { Bands } from '../audio/analysis';
+import { bandColors, colors } from './theme';
 
 interface Props {
   peaks: Float32Array;
+  bands?: Bands | null;
   /** 0..1 */
   progress: number;
   /** 0..1 */
@@ -34,7 +36,7 @@ const Bars = memo(function Bars({ peaks, width, height, color }: { peaks: Float3
 });
 
 /** Overview waveform with playhead and cue marker. Tap to seek. */
-export function Waveform({ peaks, progress, cue, hotCues = [], hotCueColors = [], loop, color, height = 64, onSeek }: Props) {
+export function Waveform({ peaks, bands, progress, cue, hotCues = [], hotCueColors = [], loop, color, height = 64, onSeek }: Props) {
   const [width, setWidth] = useState(0);
   const onLayout = (e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width);
   return (
@@ -45,7 +47,15 @@ export function Waveform({ peaks, progress, cue, hotCues = [], hotCueColors = []
     >
       {width > 0 && (
         <Svg width={width} height={height}>
-          <Bars peaks={peaks} width={width} height={height} color={color} />
+          {bands ? (
+            <>
+              <Bars peaks={bands.low} width={width} height={height} color={color} />
+              <Bars peaks={bands.mid} width={width} height={height} color={bandColors.mid} />
+              <Bars peaks={bands.high} width={width} height={height} color={bandColors.high} />
+            </>
+          ) : (
+            <Bars peaks={peaks} width={width} height={height} color={color} />
+          )}
           <Rect x={0} y={0} width={progress * width} height={height} fill="#000" opacity={0.45} />
           {loop && <Rect x={loop.start * width} y={0} width={Math.max(2, (loop.end - loop.start) * width)} height={height} fill="#4ade80" opacity={0.25} />}
           <Rect x={cue * width - 1} y={0} width={2} height={height} fill={colors.cue} />

@@ -1,6 +1,6 @@
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { DeckPanel } from '../ui/DeckPanel';
-import { CrossfaderBar, SAMPLER_HINT, SamplerPanel } from '../ui/MasterPanel';
+import { CrossfaderBar, PhaseMeter, SAMPLER_HINT, SamplerPanel } from '../ui/MasterPanel';
 import { colors } from '../ui/theme';
 
 export function MixerScreen() {
@@ -18,6 +18,7 @@ export function MixerScreen() {
           </View>
         </View>
         <View style={{ alignSelf: 'center', width: 560, gap: 10 }}>
+          <PhaseMeter />
           <CrossfaderBar />
           <SamplerPanel />
           <Text style={styles.hint}>{SAMPLER_HINT}</Text>
@@ -28,6 +29,7 @@ export function MixerScreen() {
   return (
     <ScrollView contentContainerStyle={styles.wrap}>
       <DeckPanel id="A" />
+      <PhaseMeter />
       <CrossfaderBar />
       <DeckPanel id="B" />
       <SamplerPanel />

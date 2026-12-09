@@ -213,3 +213,94 @@ export function formatTime(sec: number): string {
   const s = sec - m * 60;
   return `${m}:${s < 10 ? '0' : ''}${s.toFixed(1)}`;
 }
+
+export interface Bands {
+  low: Float32Array;
+  mid: Float32Array;
+  high: Float32Array;
+}
+
+/**
+ * 3-band waveform (like the "RGB" waveforms of club software): per bin, the peak
+ * of the lows (< ~200 Hz), mids and highs (> ~2.5 kHz), split with one-pole filters.
+ * All three are scaled by the same factor so the loudest bin of any band reaches 1.
+ */
+export function computeBands(samples: Float32Array, sampleRate: number, binsPerSecond: number): Bands {
+  const bins = Math.max(1, Math.round((samples.length / sampleRate) * binsPerSecond));
+  const low = new Float32Array(bins);
+  const mid = new Float32Array(bins);
+  const high = new Float32Array(bins);
+  if (!samples.length) return { low, mid, high };
+  const aLow = 1 - Math.exp((-2 * Math.PI * 200) / sampleRate);
+  const aHigh = 1 - Math.exp((-2 * Math.PI * 2500) / sampleRate);
+  let lp = 0;
+  let lp2 = 0;
+  const per = samples.length / bins;
+  let max = 0;
+  for (let b = 0; b < bins; b++) {
+    const end = Math.min(samples.length, Math.floor((b + 1) * per));
+    let pl = 0;
+    let pm = 0;
+    let ph = 0;
+    for (let i = Math.floor(b * per); i < end; i++) {
+      const x = samples[i];
+      lp += aLow * (x - lp);
+      lp2 += aHigh * (x - lp2);
+      const l = Math.abs(lp);
+      const h = Math.abs(x - lp2);
+      const m = Math.abs(lp2 - lp);
+      if (l > pl) pl = l;
+      if (m > pm) pm = m;
+      if (h > ph) ph = h;
+    }
+    low[b] = pl;
+    mid[b] = pm;
+    high[b] = ph;
+    max = Math.max(max, pl, pm, ph);
+  }
+  if (max > 0) {
+    for (let b = 0; b < bins; b++) {
+      low[b] /= max;
+      mid[b] /= max;
+      high[b] /= max;
+    }
+  }
+  return { low, mid, high };
+}
+
+/** Max-pools bands down to `bins` columns (overview waveform). */
+export function poolBands(src: Bands, bins: number): Bands {
+  const pool = (a: Float32Array) => {
+    const out = new Float32Array(bins);
+    const per = a.length / bins;
+    for (let b = 0; b < bins; b++) {
+      let m = 0;
+      const end = Math.min(a.length, Math.floor((b + 1) * per));
+      for (let i = Math.floor(b * per); i < end; i++) if (a[i] > m) m = a[i];
+      out[b] = m;
+    }
+    return out;
+  };
+  return { low: pool(src.low), mid: pool(src.mid), high: pool(src.high) };
+}
+
+/**
+ * Loudness-matching gain in dB: brings the RMS of the loud part of the track
+ * (the 70th percentile of 400 ms blocks, so breakdowns don't count) to `targetDb`.
+ * Clamped to ±12 dB.
+ */
+export function autoGainDb(samples: Float32Array, sampleRate: number, targetDb = -14): number {
+  const block = Math.floor(sampleRate * 0.4);
+  const rms: number[] = [];
+  for (let s = 0; s + block <= samples.length; s += block) {
+    let e = 0;
+    for (let i = s; i < s + block; i++) e += samples[i] * samples[i];
+    rms.push(Math.sqrt(e / block));
+  }
+  if (!rms.length) return 0;
+  rms.sort((a, b) => a - b);
+  const loud = rms[Math.floor(rms.length * 0.7)];
+  if (loud <= 1e-5) return 0;
+  const db = 20 * Math.log10(loud);
+  return Math.max(-12, Math.min(12, targetDb - db));
+}

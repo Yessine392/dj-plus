@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { DETAIL_RATE, EQ_MAX_DB, EQ_MIN_DB, type DeckId, type EqBand } from '../audio/Deck';
+import { DETAIL_RATE, EQ_MAX_DB, EQ_MIN_DB, type Deck, type DeckId, type EqBand } from '../audio/Deck';
 import { formatTime } from '../audio/analysis';
 import { engine } from '../audio/engine';
 import { useApp } from '../store';
@@ -33,18 +33,15 @@ export function DeckPanel({ id }: { id: DeckId }) {
   const [reverb, setReverb] = useState(0);
   const saveAnalysis = useApp((s) => s.saveDeckAnalysis);
   const [tapped, setTapped] = useState(0);
-  useFrame(deck.isPlaying);
+  const [trim, setTrim] = useState(0);
+  // Re-render when the other deck changes too (its key/tempo drive the harmony pill).
+  useApp((s) => s.decks[id === 'A' ? 'B' : 'A'].version);
   const other = engine.other(id);
   const myKey = deck.currentKey;
   const otherKey = other.track ? other.currentKey : null;
   const h = myKey && otherKey ? harmony(otherKey, myKey) : null;
-  // Last 30 s of a playing track: warn so the next mix starts in time.
-  const ending = deck.isPlaying && deck.duration > 0 && deck.remaining < 30;
-  const blink = ending && Math.floor(Date.now() / 400) % 2 === 0;
 
   const color = deckColor(id);
-  const dur = deck.duration || 1;
-  const pos = deck.position;
   const pitchPct = (deck.rate - 1) * 100;
   const maxRange = TEMPO_RANGES[range];
 
@@ -59,7 +56,7 @@ export function DeckPanel({ id }: { id: DeckId }) {
   };
 
   return (
-    <View style={[styles.deck, { borderColor: blink ? colors.danger : color }]}>
+    <LiveFrame deck={deck} color={color} onStopped={() => touch(id)}>
       <Pressable style={styles.header} onPress={() => openLibrary(id)}>
         <Text style={[styles.deckId, { color }]}>{id}</Text>
         <View style={{ flex: 1 }}>
@@ -72,9 +69,7 @@ export function DeckPanel({ id }: { id: DeckId }) {
         </View>
         <View style={{ alignItems: 'flex-end' }}>
           <Text style={[styles.bpm, { color }]}>{deck.bpm ? deck.currentBpm.toFixed(1) : '--.-'}</Text>
-          <Text style={[styles.small, ending && { color: colors.danger, fontWeight: '800' }]}>
-            {formatTime(pos)} / -{formatTime(deck.duration - pos)}
-          </Text>
+          <LiveTime deck={deck} />
         </View>
       </Pressable>
 
@@ -113,32 +108,7 @@ export function DeckPanel({ id }: { id: DeckId }) {
           <Text style={styles.small}>Analyse du morceau…</Text>
         </View>
       ) : (
-        <View style={{ gap: 6 }}>
-        <ZoomWaveform
-          detail={deck.detail}
-          rate={DETAIL_RATE}
-          position={pos}
-          bpm={deck.bpm}
-          firstBeat={deck.firstBeat}
-          loop={deck.loop}
-          cue={deck.cuePoint}
-          color={color}
-        />
-        <Waveform
-          peaks={deck.waveform}
-          progress={pos / dur}
-          cue={deck.cuePoint / dur}
-          hotCues={deck.hotCues.map((c) => (c === null ? null : c / dur))}
-          hotCueColors={PAD_COLORS}
-          loop={deck.loop ? { start: deck.loop.start / dur, end: deck.loop.end / dur } : null}
-          color={color}
-          onSeek={(f) => {
-            deck.seek(f * deck.duration);
-            touch(id);
-          }}
-          height={36}
-        />
-        </View>
+        <LiveWaves deck={deck} color={color} onSeek={() => touch(id)} />
       )}
 
       <View style={styles.row}>
@@ -177,7 +147,7 @@ export function DeckPanel({ id }: { id: DeckId }) {
         </View>
 
         <View style={styles.faders}>
-          <Meter level={deck.isPlaying ? deck.level() : 0} />
+          <LiveMeter deck={deck} />
           <View style={{ alignItems: 'center' }}>
             <Slider
               vertical
@@ -242,7 +212,41 @@ export function DeckPanel({ id }: { id: DeckId }) {
           </Pressable>
         ))}
       </View>
+      <View style={styles.pads}>
+        {JUMPS.map((j) => (
+          <Pressable key={`j${j}`} style={styles.pad} onPress={act(() => deck.beatJump(j))}>
+            <Text style={styles.padText}>{j < 0 ? `◀${-j}` : `${j}▶`}</Text>
+          </Pressable>
+        ))}
+        <View style={{ width: 8 }} />
+        <Pressable style={[styles.pad, !deck.loop && styles.off]} onPress={act(() => deck.resizeLoop(0.5))}>
+          <Text style={styles.padText}>⟳½</Text>
+        </Pressable>
+        <Pressable style={[styles.pad, !deck.loop && styles.off]} onPress={act(() => deck.resizeLoop(2))}>
+          <Text style={styles.padText}>⟳×2</Text>
+        </Pressable>
+        <View style={{ width: 8 }} />
+        <Pressable style={[styles.pad, deck.quantize && { borderWidth: 1, borderColor: color }]} onPress={act(() => (deck.quantize = !deck.quantize))}>
+          <Text style={[styles.padText, !deck.quantize && { color: colors.dim }]}>Q</Text>
+        </Pressable>
+        <Pressable style={[styles.pad, { flexGrow: 1.6 }, deck.braking && { backgroundColor: colors.danger }]} onPress={act(() => deck.brake())}>
+          <Text style={styles.padText}>BRAKE</Text>
+        </Pressable>
+      </View>
       <View style={styles.fx}>
+        <Knob
+          label={deck.autoGain ? `TRIM·A` : 'TRIM'}
+          value={trim}
+          min={-12}
+          max={12}
+          onChange={(v) => {
+            deck.setTrimDb(v);
+            setTrim(v);
+          }}
+          color={colors.text}
+          size={38}
+          showKill={false}
+        />
         <Knob label="ECHO" value={echo} min={0} max={1} onChange={(v) => { deck.setEcho(v); setEcho(v); }} color={color} size={38} showKill={false} />
         <View style={styles.echoBeats}>
           {ECHO_BEATS.map((b) => (
@@ -253,7 +257,79 @@ export function DeckPanel({ id }: { id: DeckId }) {
         </View>
         <Knob label="REVERB" value={reverb} min={0} max={1} onChange={(v) => { deck.setReverb(v); setReverb(v); }} color={color} size={38} showKill={false} />
       </View>
-      <Text style={styles.hint}>Pads 1–4 : hot cues (appui long pour effacer) · ⟳ : boucle en temps · ÷2 ×2 TAP : corriger le BPM · ◀︎ ▶︎ (maintenir) : caler à l'oreille</Text>
+      <Text style={styles.hint}>
+        Pads 1–4 : hot cues (appui long pour effacer) · ⟳ : boucle en temps · ◀4 1▶ : saut en temps · Q : quantize · ÷2 ×2 TAP : corriger le
+        BPM · ◀︎ ▶︎ (maintenir) : caler à l'oreille · TRIM·A : volume déjà égalisé automatiquement entre les morceaux
+      </Text>
+    </LiveFrame>
+  );
+}
+
+const JUMPS = [-4, -1, 1, 4];
+
+/** Deck frame; blinks red during the last 30 s of a playing track. */
+function LiveFrame({ deck, color, children, onStopped }: { deck: Deck; color: string; children: ReactNode; onStopped: () => void }) {
+  useFrame(deck.isPlaying, 5);
+  // The track can end (or a brake finish) on its own: refresh the controls then.
+  const was = useRef(deck.isPlaying);
+  useEffect(() => {
+    if (was.current && !deck.isPlaying) onStopped();
+    was.current = deck.isPlaying;
+  });
+  const ending = deck.isPlaying && deck.duration > 0 && deck.remaining < 30;
+  const blink = ending && Math.floor(Date.now() / 400) % 2 === 0;
+  return <View style={[styles.deck, { borderColor: blink ? colors.danger : color }]}>{children}</View>;
+}
+
+function LiveTime({ deck }: { deck: Deck }) {
+  useFrame(deck.isPlaying, 10);
+  const pos = deck.position;
+  const ending = deck.isPlaying && deck.duration > 0 && deck.remaining < 30;
+  return (
+    <Text style={[styles.small, ending && { color: colors.danger, fontWeight: '800' }]}>
+      {formatTime(pos)} / -{formatTime(deck.duration - pos)}
+    </Text>
+  );
+}
+
+function LiveMeter({ deck }: { deck: Deck }) {
+  useFrame(deck.isPlaying, 30);
+  return <Meter level={deck.isPlaying ? deck.level() : 0} />;
+}
+
+/** Only the waveforms redraw at full frame rate while playing. */
+function LiveWaves({ deck, color, onSeek }: { deck: Deck; color: string; onSeek: () => void }) {
+  useFrame(deck.isPlaying);
+  const dur = deck.duration || 1;
+  const pos = deck.position;
+  return (
+    <View style={{ gap: 6 }}>
+      <ZoomWaveform
+        detail={deck.detail}
+        bands={deck.bands}
+        rate={DETAIL_RATE}
+        position={pos}
+        bpm={deck.bpm}
+        firstBeat={deck.firstBeat}
+        loop={deck.loop}
+        cue={deck.cuePoint}
+        color={color}
+      />
+      <Waveform
+        peaks={deck.waveform}
+        bands={deck.overviewBands}
+        progress={pos / dur}
+        cue={deck.cuePoint / dur}
+        hotCues={deck.hotCues.map((c) => (c === null ? null : c / dur))}
+        hotCueColors={PAD_COLORS}
+        loop={deck.loop ? { start: deck.loop.start / dur, end: deck.loop.end / dur } : null}
+        color={color}
+        onSeek={(f) => {
+          deck.seek(f * deck.duration);
+          onSeek();
+        }}
+        height={36}
+      />
     </View>
   );
 }
@@ -287,6 +363,7 @@ const styles = StyleSheet.create({
   pad: { flex: 1, minWidth: 30, height: 38, borderRadius: 6, backgroundColor: colors.panelHi, alignItems: 'center', justifyContent: 'center' },
   padText: { color: colors.text, fontWeight: '700', fontSize: 13 },
   hint: { color: colors.dim, fontSize: 10 },
+  off: { opacity: 0.4 },
   tools: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   tool: { minWidth: 34, height: 28, paddingHorizontal: 6, borderRadius: 6, backgroundColor: colors.panelHi, borderWidth: 1, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
   toolText: { color: colors.text, fontSize: 12, fontWeight: '700' },

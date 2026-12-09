@@ -19,3 +19,6 @@ export const harmonyColors = {
   energy: '#fbbf24',
   clash: '#f87171',
 } as const;
+
+/** 3-band waveform palette: lows in the deck colour, mids amber, highs white. */
+export const bandColors = { mid: '#fbbf24', high: '#f8fafc' } as const;

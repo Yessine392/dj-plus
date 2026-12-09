@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { analyseSamples, type DeckId, type TrackInfo } from './audio/Deck';
+import { analyseSamples, Deck, type DeckId, type TrackInfo } from './audio/Deck';
 import { toMono } from './audio/analysis';
 import { engine } from './audio/engine';
 import { forgetTrack, loadPersisted, persistTrack, saveIndex, type TrackAnalysis } from './sources/persist';
@@ -11,7 +11,23 @@ interface DeckUi {
   version: number;
 }
 
+/** One line of the set history (tracklist). */
+export interface HistoryEntry {
+  id: string;
+  title: string;
+  artist?: string;
+  bpm: number;
+  key: string | null;
+  deck: DeckId;
+  /** epoch ms when the track started playing. */
+  at: number;
+}
+
 interface AppState {
+  history: HistoryEntry[];
+  historyOpen: boolean;
+  setHistoryOpen: (open: boolean) => void;
+  clearHistory: () => void;
   decks: Record<DeckId, DeckUi>;
   library: TrackInfo[];
   /** BPM / key per track id (persisted). */
@@ -81,7 +97,19 @@ export const useApp = create<AppState>((set, get) => {
     }
   };
 
+  Deck.onFirstPlay = (d) => {
+    const t = d.track;
+    if (!t) return;
+    set((s) => ({
+      history: [...s.history, { id: t.id, title: t.title, artist: t.artist, bpm: Math.round(d.currentBpm * 10) / 10, key: d.currentKey, deck: d.id, at: Date.now() }],
+    }));
+  };
+
   return {
+    history: [],
+    historyOpen: false,
+    setHistoryOpen: (open) => set({ historyOpen: open }),
+    clearHistory: () => set({ history: [] }),
     decks: { A: blank, B: blank },
     library: [],
     analysis: {},

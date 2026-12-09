@@ -9,7 +9,7 @@ import type {
   DelayNode,
   GainNode,
 } from 'react-native-audio-api';
-import { computeWaveform, detectBpm, toMono } from './analysis';
+import { autoGainDb, computeBands, computeWaveform, detectBpm, poolBands, toMono, type Bands } from './analysis';
 import { detectKey, rateToSemitones, transpose } from './key';
 import type { TrackAnalysis } from '../sources/persist';
 
@@ -63,6 +63,18 @@ export class Deck {
   waveform: Float32Array = new Float32Array(0);
   /** High resolution peaks (DETAIL_RATE bins per second) for the zoomed waveform. */
   detail: Float32Array = new Float32Array(0);
+  /** 3-band peaks for the coloured waveforms (detail at DETAIL_RATE, overview 800 bins). */
+  bands: Bands | null = null;
+  overviewBands: Bands | null = null;
+  /** Loudness-matching gain computed at load (dB). */
+  autoGainDb = 0;
+  autoGain = true;
+  /** User trim on top of auto-gain (dB). */
+  trimDb = 0;
+  /** Hot cue jumps and loops land in phase with the beat grid. */
+  quantize = true;
+  /** True while the vinyl brake winds the deck down. */
+  braking = false;
   bpm = 0;
   firstBeat = 0;
   /** Camelot key of the original recording, null if unknown. */
@@ -90,6 +102,11 @@ export class Deck {
   /** Temporary pitch bend (nudge) multiplier on top of `rate`. */
   private bend = 1;
   private taps: number[] = [];
+  private startedOnce = false;
+  private brakeState: { t0: number; p0: number; r0: number; T: number } | null = null;
+  private brakeTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Called the first time a freshly loaded track starts playing (set history). */
+  static onFirstPlay: ((deck: Deck) => void) | null = null;
 
   constructor(id: DeckId, ctx: AudioContext, output: AudioNode) {
     this.id = id;
@@ -157,6 +174,11 @@ export class Deck {
 
   /** Current position in track seconds. */
   get position(): number {
+    const b = this.brakeState;
+    if (b) {
+      const dt = Math.min(b.T, this.ctx.currentTime - b.t0);
+      return Math.min(this.duration, b.p0 + b.r0 * (dt - (dt * dt) / (2 * b.T)));
+    }
     if (!this.playing) return this.anchorPos;
     let pos = this.anchorPos + (this.ctx.currentTime - this.startedAt) * this.rate * this.bend;
     const l = this.loop;
@@ -189,6 +211,7 @@ export class Deck {
 
   async load(track: TrackInfo, cached?: TrackAnalysis | null): Promise<void> {
     const token = ++this.loadToken;
+    this.cancelBrake();
     this.stopSource();
     this.playing = false;
     this.anchorPos = 0;
@@ -205,6 +228,8 @@ export class Deck {
     const mono = toMono(channels);
     this.waveform = computeWaveform(mono, 800);
     this.detail = computeWaveform(mono, Math.max(1, Math.round(buffer.duration * DETAIL_RATE)));
+    const bands = computeBands(mono, buffer.sampleRate, DETAIL_RATE);
+    const gain = autoGainDb(mono, buffer.sampleRate);
     const a = cached ?? analyseSamples(mono, buffer.sampleRate);
 
     this.buffer = buffer;
@@ -213,6 +238,11 @@ export class Deck {
     this.firstBeat = a.firstBeat;
     this.key = a.key;
     this.taps = [];
+    this.startedOnce = false;
+    this.bands = bands;
+    this.overviewBands = poolBands(bands, 800);
+    this.autoGainDb = gain;
+    this.applyGain();
     const firstBeat = a.firstBeat;
     this.cuePoint = firstBeat;
     this.anchorPos = firstBeat;
@@ -220,7 +250,12 @@ export class Deck {
   }
 
   play() {
+    if (this.brakeState) this.finishBrake();
     if (!this.buffer || this.playing) return;
+    if (!this.startedOnce) {
+      this.startedOnce = true;
+      Deck.onFirstPlay?.(this);
+    }
     if (this.anchorPos >= this.duration) this.anchorPos = 0;
     const src = this.ctx.createBufferSource({ pitchCorrection: this.keyLock });
     src.buffer = this.buffer;
@@ -245,6 +280,10 @@ export class Deck {
   }
 
   pause() {
+    if (this.brakeState) {
+      this.finishBrake();
+      return;
+    }
     if (!this.playing) return;
     this.anchorPos = this.position;
     this.playing = false;
@@ -257,6 +296,7 @@ export class Deck {
   }
 
   seek(seconds: number) {
+    if (this.brakeState) this.finishBrake();
     const wasPlaying = this.playing;
     if (wasPlaying) this.pause();
     this.anchorPos = Math.max(0, Math.min(seconds, this.duration));
@@ -403,11 +443,120 @@ export class Deck {
     if (!this.buffer) return;
     const at = this.hotCues[slot];
     if (at === null) {
-      this.hotCues[slot] = this.playing ? this.position : this.snapToBeat(this.position);
+      this.hotCues[slot] = this.playing && !this.quantize ? this.position : this.snapToBeat(this.position);
     } else {
       this.exitLoop();
-      this.seek(at);
+      this.seek(this.quantize && this.playing ? this.inPhase(at) : at);
     }
+  }
+
+  /**
+   * Quantized jump target: keeps the current position inside the beat, so jumping
+   * to an on-grid point doesn't throw the mix out of phase.
+   */
+  private inPhase(target: number): number {
+    if (this.bpm <= 0) return target;
+    const beat = 60 / this.bpm;
+    const onGrid = this.snapToBeat(target);
+    if (Math.abs(onGrid - target) > 0.03) return target; // not a grid point: jump as is
+    return onGrid + this.beatPhase() * beat;
+  }
+
+  /** Jumps forward/back by whole beats (moves an active loop with it). */
+  beatJump(beats: number) {
+    if (!this.buffer || this.bpm <= 0) return;
+    const d = beats * (60 / this.bpm);
+    if (this.loop) {
+      const l = this.loop;
+      if (l.start + d < 0 || l.end + d > this.duration) return;
+      const wasPlaying = this.playing;
+      if (wasPlaying) this.pause();
+      const pos = this.anchorPos;
+      this.loop = { start: l.start + d, end: l.end + d, beats: l.beats };
+      this.anchorPos = Math.max(0, pos + d);
+      if (wasPlaying) this.play();
+      return;
+    }
+    this.seek(Math.max(0, Math.min(this.duration - 0.05, this.position + d)));
+  }
+
+  /** Halves (factor 0.5) or doubles (2) the active loop, keeping its start. */
+  resizeLoop(factor: number) {
+    const l = this.loop;
+    if (!l || this.bpm <= 0) return;
+    const beats = Math.max(1 / 8, Math.min(64, l.beats * factor));
+    const end = Math.min(this.duration, l.start + beats * (60 / this.bpm));
+    this.anchorPos = this.position;
+    this.startedAt = this.ctx.currentTime;
+    this.loop = { start: l.start, end, beats };
+    if (this.source) {
+      if (this.anchorPos >= end) {
+        this.seek(l.start + ((this.anchorPos - l.start) % (end - l.start)));
+        return;
+      }
+      this.source.loopEnd = end;
+    }
+  }
+
+  /**
+   * Vinyl brake: the record slows to a stop over `seconds` (pitch drops with it),
+   * then the deck is paused where it stopped.
+   */
+  brake(seconds = 1.2) {
+    if (!this.playing || this.brakeState || !this.buffer) return;
+    const p0 = this.position;
+    const r0 = this.rate * this.bend;
+    this.stopSource();
+    this.exitLoopSilently();
+    // Key lock would keep the pitch: a brake needs a plain (vinyl-like) source.
+    const src = this.ctx.createBufferSource({ pitchCorrection: false });
+    src.buffer = this.buffer;
+    src.connect(this.trim);
+    const t0 = this.ctx.currentTime;
+    src.playbackRate.setValueAtTime(r0, t0);
+    src.playbackRate.linearRampToValueAtTime(0.001, t0 + seconds);
+    src.start(0, p0);
+    this.source = src;
+    this.braking = true;
+    this.brakeState = { t0, p0, r0, T: seconds };
+    this.brakeTimer = setTimeout(() => this.finishBrake(), seconds * 1000);
+  }
+
+  private finishBrake() {
+    const b = this.brakeState;
+    if (!b) return;
+    const pos = this.position;
+    this.cancelBrake();
+    this.stopSource();
+    this.playing = false;
+    this.anchorPos = pos;
+  }
+
+  private cancelBrake() {
+    if (this.brakeTimer) clearTimeout(this.brakeTimer);
+    this.brakeTimer = null;
+    this.brakeState = null;
+    this.braking = false;
+  }
+
+  private exitLoopSilently() {
+    this.loop = null;
+  }
+
+  /** User trim in dB, added to the automatic loudness gain. */
+  setTrimDb(db: number) {
+    this.trimDb = db;
+    this.applyGain();
+  }
+
+  setAutoGain(on: boolean) {
+    this.autoGain = on;
+    this.applyGain();
+  }
+
+  private applyGain() {
+    const db = this.trimDb + (this.autoGain ? this.autoGainDb : 0);
+    this.trim.gain.value = Math.pow(10, db / 20);
   }
 
   clearHotCue(slot: number) {
@@ -467,10 +616,6 @@ export class Deck {
 
   setEq(band: EqBand, db: number) {
     this.eq[band].gain.value = Math.max(EQ_MIN_DB, Math.min(EQ_MAX_DB, db));
-  }
-
-  setTrim(gain: number) {
-    this.trim.gain.value = gain;
   }
 
   setVolume(v: number) {

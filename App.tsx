@@ -5,6 +5,7 @@ import { formatTime } from './src/audio/analysis';
 import { engine } from './src/audio/engine';
 import { LibraryScreen } from './src/screens/LibraryScreen';
 import { MixerScreen } from './src/screens/MixerScreen';
+import { HistoryScreen } from './src/screens/HistoryScreen';
 import { useApp } from './src/store';
 import { colors } from './src/ui/theme';
 import { useFileDrop } from './src/ui/useFileDrop';
@@ -13,6 +14,8 @@ import { useKeyboard } from './src/ui/useKeyboard';
 
 export default function App() {
   const libraryOpen = useApp((s) => s.libraryOpenFor !== null);
+  const historyOpen = useApp((s) => s.historyOpen);
+  const played = useApp((s) => s.history.length);
   useKeyboard();
   useFileDrop();
   useEffect(() => {
@@ -25,11 +28,19 @@ export default function App() {
         <Text style={styles.logo}>
           DJ <Text style={{ color: colors.deckB }}>+</Text>
         </Text>
-        <RecordButton />
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Pressable style={styles.rec} onPress={() => useApp.getState().setHistoryOpen(true)}>
+            <Text style={styles.recText}>SET{played ? ` · ${played}` : ''}</Text>
+          </Pressable>
+          <RecordButton />
+        </View>
       </View>
       <MixerScreen />
       <Modal visible={libraryOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => useApp.getState().openLibrary(null)}>
         <View style={[styles.root, { paddingTop: 8 }]}>{libraryOpen && <LibraryScreen />}</View>
+      </Modal>
+      <Modal visible={historyOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => useApp.getState().setHistoryOpen(false)}>
+        <View style={[styles.root, { paddingTop: 8 }]}>{historyOpen && <HistoryScreen />}</View>
       </Modal>
     </SafeAreaView>
   );

@@ -9,12 +9,13 @@ import { useApp } from '../store';
  *   Deck A: Q play · W cue · A sync · 1-4 hot cues
  *   Deck B: P play · O cue · L sync · 7-0 hot cues
  *   ← / → crossfader, ↓ centre, ↑ transition AUTO
- *   Sampler: Z X C V B N
+ *   Sampler: Z X C V B N · Brake: deck A S, deck B K
  *   Nudge (hold): deck A E slower / R faster · deck B U slower / I faster
  */
 const SAMPLER_KEYS = 'zxcvbn';
 const NUDGE: Record<string, [DeckId, -1 | 1]> = { e: ['A', -1], r: ['A', 1], u: ['B', -1], i: ['B', 1] };
-const MAP: Record<string, [DeckId, 'play' | 'cue' | 'sync' | number]> = {
+const MAP: Record<string, [DeckId, 'play' | 'cue' | 'sync' | 'brake' | number]> = {
+  s: ['A', 'brake'], k: ['B', 'brake'],
   q: ['A', 'play'], w: ['A', 'cue'], a: ['A', 'sync'], '1': ['A', 0], '2': ['A', 1], '3': ['A', 2], '4': ['A', 3],
   p: ['B', 'play'], o: ['B', 'cue'], l: ['B', 'sync'], '7': ['B', 0], '8': ['B', 1], '9': ['B', 2], '0': ['B', 3],
 };
@@ -60,6 +61,7 @@ export function useKeyboard() {
       if (action === 'play') deck.toggle();
       else if (action === 'cue') deck.cue();
       else if (action === 'sync') deck.syncTo(engine.other(id));
+      else if (action === 'brake') deck.brake();
       else deck.hotCue(action);
       s.touch(id);
     };
