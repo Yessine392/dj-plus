@@ -87,3 +87,28 @@ test('la bibliothèque est conservée après rechargement de la page', async ({ 
   await page.getByText('Beat 120', { exact: true }).click();
   await expect(deck(page, 'A').getByText('120.0', { exact: true })).toBeVisible();
 });
+
+test('un fichier illisible n’efface pas le morceau en place ni ses hot cues', async ({ page }) => {
+  await loadOnDeck(page, 'A', BEAT_120, [BEAT_120]);
+  const pad1 = deck(page, 'A').getByText('1', { exact: true }).first().locator('..');
+  const bg = () => pad1.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const unset = await bg();
+  await pad1.click();
+  await expect.poll(bg).not.toBe(unset);
+  const set = await bg();
+
+  await openLibrary(page, 'A');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByText('+ Importer').click();
+  await (await chooser).setFiles([{ name: 'Broken.wav', mimeType: 'audio/wav', buffer: Buffer.from('pas du son'.repeat(200)) }]);
+  await page.getByText('Broken', { exact: true }).click();
+
+  await expect(deck(page, 'A').getByText(/Fichier illisible/)).toBeVisible();
+  await expect(deck(page, 'A').getByText('Beat 120', { exact: true })).toBeVisible();
+  expect(await bg()).toBe(set);
+
+  // Still there after a reload: the erased hot cues were not saved.
+  await page.reload();
+  await loadOnDeck(page, 'A', BEAT_120);
+  await expect.poll(bg).toBe(set);
+});
