@@ -1,8 +1,7 @@
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useEffect } from 'react';
+import { Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { formatTime } from './src/audio/analysis';
 import { engine } from './src/audio/engine';
 import { LibraryScreen } from './src/screens/LibraryScreen';
 import { MixerScreen } from './src/screens/MixerScreen';
@@ -10,6 +9,9 @@ import { HistoryScreen } from './src/screens/HistoryScreen';
 import { MidiScreen } from './src/screens/MidiScreen';
 import { GuideScreen } from './src/screens/GuideScreen';
 import { TutorialScreen } from './src/screens/TutorialScreen';
+import { MixesScreen, stopPlayer } from './src/screens/MixesScreen';
+import { recordingSeconds, useMixes } from './src/recording/recorder';
+import { MicBar } from './src/ui/MicBar';
 import { useMidi } from './src/midi/midi';
 import { useBackgroundAudio } from './src/native/backgroundAudio';
 import './src/autodj';
@@ -46,9 +48,10 @@ function Main() {
   useKeyboard();
   useBackgroundAudio();
   useFileDrop();
+  const mixes = useMixes();
   useEffect(() => {
     void useSettings.getState().hydrate();
-    void useApp.getState().hydrate();
+    void useApp.getState().hydrate().then(() => useMixes.getState().load());
     // Reconnect a controller that was already set up (no prompt once allowed).
     const m = useMidi.getState();
     if (m.supported && Object.keys(m.map).length) void m.enable();
@@ -101,6 +104,25 @@ function Main() {
               </Text>
             </Pressable>
           )}
+          {roomy && mixes.micSupported && (
+            <Pressable
+              style={[styles.pill, mixes.micOn && { borderColor: colors.cue, backgroundColor: '#fbbf2422' }]}
+              onPress={() => void mixes.toggleMic()}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: mixes.micOn }}
+              accessibilityLabel={t('menu.mic')}
+            >
+              <Text style={[styles.pillText, mixes.micOn && { color: colors.cue }]}>MIC</Text>
+            </Pressable>
+          )}
+          {roomy && mixes.supported && (
+            <Pressable style={styles.pill} onPress={() => mixes.setOpen(true)} accessibilityRole="button" accessibilityLabel={t('menu.mixes')}>
+              <Text style={styles.pillText}>
+                MIXES
+                {mixes.mixes.length ? ` · ${mixes.mixes.length}` : ''}
+              </Text>
+            </Pressable>
+          )}
           <RecordButton />
           <Pressable style={[styles.pill, styles.round]} onPress={() => settings.set({ menuOpen: true })} accessibilityRole="button" accessibilityLabel={t('a11y.menu')}>
             <Text style={[styles.pillText, { fontSize: 18, lineHeight: 20 }]}>☰</Text>
@@ -108,12 +130,29 @@ function Main() {
         </View>
       </View>
       <HelpBanner />
+      {mixes.micOn && <MicBar />}
+      {!!mixes.error && (
+        <Pressable onPress={() => useMixes.setState({ error: null })} accessibilityRole="button">
+          <Text style={styles.error}>{mixes.error}  ✕</Text>
+        </Pressable>
+      )}
       <MixerScreen />
       <Modal visible={libraryOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => useApp.getState().openLibrary(null)}>
         <SafeAreaView style={[styles.root, { paddingTop: 8 }]} edges={['top', 'bottom']}>{libraryOpen && <LibraryScreen />}</SafeAreaView>
       </Modal>
       <Modal visible={historyOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => useApp.getState().setHistoryOpen(false)}>
         <SafeAreaView style={[styles.root, { paddingTop: 8 }]} edges={['top', 'bottom']}>{historyOpen && <HistoryScreen />}</SafeAreaView>
+      </Modal>
+      <Modal
+        visible={mixes.open}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => {
+          stopPlayer();
+          mixes.setOpen(false);
+        }}
+      >
+        <SafeAreaView style={[styles.root, { paddingTop: 8 }]} edges={['top', 'bottom']}>{mixes.open && <MixesScreen />}</SafeAreaView>
       </Modal>
       <Modal visible={midi.open} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => midi.setOpen(false)}>
         <SafeAreaView style={[styles.root, { paddingTop: 8 }]} edges={['top', 'bottom']}>{midi.open && <MidiScreen />}</SafeAreaView>
@@ -139,6 +178,7 @@ function AppMenu() {
   const helpMode = useSettings((s) => s.helpMode);
   const played = useApp((s) => s.history.length);
   const midiSupported = useMidi((s) => s.supported);
+  const mixes = useMixes();
   const s = useSettings.getState();
   const close = () => s.set({ menuOpen: false });
   const item = (label: string, onPress: () => void, extra?: string) => (
@@ -162,6 +202,8 @@ function AppMenu() {
           <Text style={styles.menuTitle}>{t('menu.title')}</Text>
           {item(t('menu.history'), () => useApp.getState().setHistoryOpen(true), played ? String(played) : undefined)}
           {midiSupported && item(t('menu.midi'), () => useMidi.getState().setOpen(true))}
+          {mixes.supported && item(t('menu.mixes'), () => mixes.setOpen(true), mixes.mixes.length ? String(mixes.mixes.length) : undefined)}
+          {mixes.micSupported && item(mixes.micOn ? t('menu.micOff') : t('menu.micOn'), () => void mixes.toggleMic())}
           {item(compact ? t('menu.compactOff') : t('menu.compactOn'), () => s.setCompact(!compact))}
           {item(helpMode ? t('menu.helpOff') : t('menu.helpOn'), () => s.set({ helpMode: !helpMode }))}
           {item(t('menu.guide'), () => s.set({ guideOpen: true }))}
@@ -189,28 +231,31 @@ function AppMenu() {
   );
 }
 
-/** Records the master output and downloads it when stopped (web). */
+/** Records the master output (+ mic) losslessly into "Mes mixes" (web). */
 function RecordButton() {
   const t = useT();
-  const [rec, setRec] = useState(engine.isRecording);
-  useFrame(rec, 4);
-  if (!engine.canRecord) return null;
+  const { supported, recording, saving, start, stop } = useMixes();
+  useFrame(!!recording, 4);
+  useEffect(() => {
+    if (!recording || Platform.OS !== 'web') return;
+    // Closing the tab mid-set: warn (the recording would still be recovered next time).
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [recording]);
+  if (!supported) return null;
+  const sec = Math.floor(recordingSeconds());
+  const label = saving ? t('bar.saving') : recording ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : t('bar.rec');
   return (
     <Pressable
-      style={[styles.pill, rec && { borderColor: colors.danger }]}
+      disabled={saving}
+      style={[styles.pill, !!recording && { borderColor: colors.danger, backgroundColor: '#f8717122' }]}
+      onPress={() => void (recording ? stop() : start())}
       accessibilityRole="button"
-      accessibilityLabel={rec ? t('a11y.recStop') : t('a11y.recStart')}
-      onPress={() => {
-        if (rec) engine.stopRecording();
-        else {
-          void engine.resume();
-          engine.startRecording();
-        }
-        setRec(engine.isRecording);
-      }}
+      accessibilityLabel={recording ? t('a11y.recStop') : t('a11y.recStart')}
     >
-      <View style={[styles.recDot, !rec && { opacity: 0.5 }]} />
-      <Text style={styles.pillText}>{rec ? formatTime(engine.recordingSeconds).replace(/\.\d$/, '') : t('bar.rec')}</Text>
+      <View style={[styles.recDot, !recording && { opacity: 0.5 }]} />
+      <Text style={styles.pillText}>{label}</Text>
     </Pressable>
   );
 }
@@ -224,6 +269,7 @@ const styles = StyleSheet.create({
   recDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.danger },
   pillText: { color: colors.text, fontWeight: '700', fontSize: 13, fontVariant: ['tabular-nums'] },
   logo: { color: colors.text, fontSize: 22, fontWeight: '900', letterSpacing: 1 },
+  error: { color: colors.danger, fontSize: 12, textAlign: 'center', paddingHorizontal: 16, paddingBottom: 4 },
   scrim: { flex: 1, backgroundColor: '#0008', alignItems: 'flex-end', padding: 10, paddingTop: 52 },
   menu: { width: 300, maxWidth: '100%', backgroundColor: colors.panel, borderRadius: 14, paddingVertical: 8, borderWidth: 1, borderColor: colors.panelHi },
   menuTitle: { color: colors.dim, fontSize: 12, fontWeight: '800', paddingHorizontal: 16, paddingVertical: 6, textTransform: 'uppercase' },

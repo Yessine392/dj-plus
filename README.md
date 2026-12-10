@@ -54,7 +54,9 @@ Le moteur audio (`react-native-audio-api`) est un module natif : l'app ne tourne
 - **Effets** : ÉCHO calé sur le tempo (1/4, 1/2, 3/4 ou 1 temps) et REVERB, par deck
 - **Waveform zoomée** qui défile, avec la grille de beats (trait plein toutes les 4 mesures)
 - **VU-mètre** par deck
-- **REC** (version web) : enregistre le mix et le télécharge à l'arrêt
+- **REC** (version web) : enregistre le mix **sans perte** (WAV 16 bits, la qualité du moteur audio), le micro compris. L'enregistrement est écrit sur l'appareil toutes les 2 secondes : un set de 2 heures ne remplit pas la mémoire, et si l'onglet se ferme ou plante, le mix est **récupéré** au lancement suivant
+- **MIC** (version web) : parler sur le mix. Réglage du niveau, VU-mètre, **Talkover** (la musique baisse d'environ 9 dB tant que le micro est ouvert) et **HP** (voix aussi dans les haut-parleurs ; coupé par défaut pour éviter l'effet Larsen sur téléphone). La voix est enregistrée avec le mix
+- **MIXES** : la liste des mixes enregistrés. Écoute (toucher la waveform ou un morceau de la tracklist pour y aller), renommer (✎), **MP3 320 kbps**, **WAV**, **Partager** (feuille de partage du téléphone : WhatsApp, Instagram, Drive… avec la tracklist en texte ; téléchargement sur ordinateur), **Tracklist horodatée** copiée (format `0:00 Artiste - Titre` : dans une description YouTube elle devient des chapitres, et elle se colle telle quelle sur SoundCloud ou Mixcloud), **fichier CUE**, et pour les réseaux un **visuel** carré (post) ou 9:16 (story) avec la waveform et la tracklist, et un **clip vidéo de 30 s** vertical (platine qui tourne, spectre, morceau en cours) pris à l'endroit écouté ou sur le passage le plus fort du mix. Espace de stockage utilisé affiché en bas
 - **Glisser-déposer** (version web) : déposer un fichier à gauche charge le deck A, à droite le deck B
 - **Installation** : sur le site, « Ajouter à l'écran d'accueil » installe DJ + comme une app
 - **Tonalité automatique** (notation Camelot, ex. `8A` = La mineur) affichée sur chaque deck, avec un indicateur de compatibilité harmonique avec l'autre deck (vert = compatible, orange = montée d'énergie, rouge = dissonant). Sans key lock, la tonalité affichée suit le tempo.
@@ -138,5 +140,10 @@ au morceau d'origine : tout allumé, on entend le morceau tel quel.
 src/audio/      moteur : Deck (chaîne audio), engine (mixer), analysis (BPM, waveform), stems (séparation)
 src/sources/    fichiers locaux, sources en ligne (registry, Audius, SoundCloud, Jamendo), imports (Spotify, Deezer, texte), correspondance
 src/ui/         composants : deck, knobs, faders, waveform
-src/screens/    mixer, bibliothèque
+src/screens/    mixer, bibliothèque, mixes enregistrés
+src/recording/  enregistrement (WAV + récupération), micro, MP3, tracklist/CUE, visuels et clip de partage
 ```
+
+## Licences tierces
+
+L'export MP3 utilise l'encodeur LAME en JavaScript (`@breezystack/lamejs`, LGPL). Il est chargé à part, uniquement quand on exporte un MP3, et peut être remplacé sans toucher au reste de l'app.

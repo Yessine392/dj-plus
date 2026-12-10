@@ -1,21 +1,28 @@
 import { BEAT_120, BEAT_126, deck, expect, importTracks, loadOnDeck, openLibrary, position, test } from './fixtures';
 
 test.beforeEach(async ({ page }) => {
+  // Skip the first-launch tutorial.
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('djplus.settings.v1')) localStorage.setItem('djplus.settings.v1', JSON.stringify({ onboarded: true }));
+  });
   await page.goto('/');
   await expect(page.getByText('DJ', { exact: false }).first()).toBeVisible();
 });
 
 test('l’application démarre avec deux decks vides', async ({ page }) => {
   for (const id of ['A', 'B'] as const) {
-    await expect(deck(page, id).getByText('Touchez pour charger un morceau')).toBeVisible();
+    await expect(deck(page, id).getByText('＋ Charger un morceau')).toBeVisible();
     await expect(deck(page, id).getByText('--.-', { exact: true })).toBeVisible();
   }
-  for (const label of ['AUTO DJ', 'SET', 'REC', 'SAMPLER']) await expect(page.getByText(label, { exact: true })).toBeVisible();
+  for (const label of ['AUTO DJ', 'REC', 'SAMPLER']) await expect(page.getByText(label, { exact: true })).toBeVisible();
+  // Phones keep SET / MIDI / MIXES in the ☰ menu; wide screens show them in the bar.
+  if ((page.viewportSize()?.width ?? 0) >= 700) await expect(page.getByText('SET', { exact: true })).toBeVisible();
+  else await expect(page.getByLabel('Ouvrir le menu')).toBeVisible();
 });
 
 test('import de fichiers : BPM et tonalité détectés dans la bibliothèque', async ({ page }) => {
   await openLibrary(page, 'A');
-  await expect(page.getByText(/Aucun morceau importé/)).toBeVisible();
+  await expect(page.getByText(/Aucun morceau pour l’instant/)).toBeVisible();
   await importTracks(page, [BEAT_120, BEAT_126]);
   await expect(page.getByText('120', { exact: true })).toBeVisible();
   await expect(page.getByText('126', { exact: true })).toBeVisible();
@@ -60,9 +67,14 @@ test('charger, lire et mettre en pause un morceau', async ({ page }) => {
   expect(await position(page, 'A')).toBeLessThanOrEqual(paused + 0.1);
 
   // The track that was played shows up in the set history.
-  await expect(page.getByText('SET · 1', { exact: true })).toBeVisible();
-  await page.getByText('SET · 1', { exact: true }).click();
-  await expect(page.getByText('Historique du set')).toBeVisible();
+  if ((page.viewportSize()?.width ?? 0) >= 700) {
+    await expect(page.getByText('SET · 1', { exact: true })).toBeVisible();
+    await page.getByText('SET · 1', { exact: true }).click();
+  } else {
+    await page.getByLabel('Ouvrir le menu').click();
+    await page.getByRole('menuitem', { name: /Historique du set/ }).click();
+  }
+  await expect(page.getByText('Historique du set').last()).toBeVisible();
   await expect(page.getByText('Beat 120', { exact: true }).last()).toBeVisible();
 });
 
@@ -128,4 +140,21 @@ test('l’AUTO DJ saute un fichier illisible et lance le morceau suivant', async
   await page.getByText('AUTO DJ', { exact: true }).click();
   await expect(deck(page, 'A').getByText('Beat 120', { exact: true })).toBeVisible();
   await expect.poll(() => position(page, 'A'), { timeout: 10_000 }).toBeGreaterThan(1);
+});
+
+test('stems : séparation pendant la lecture, sans coupure', async ({ page }) => {
+  await loadOnDeck(page, 'A', BEAT_120, [BEAT_120]);
+  await page.getByTestId('deck-A-play').click();
+  await deck(page, 'A').getByText('✂ STEMS', { exact: true }).click();
+  await expect(deck(page, 'A').getByText(/^VOIX/)).toBeVisible({ timeout: 30_000 });
+  // Still playing, on the stems now: the playhead keeps moving.
+  const p = await position(page, 'A');
+  await expect.poll(() => position(page, 'A'), { timeout: 10_000 }).toBeGreaterThan(p + 1);
+  // Transposing goes through the time-stretched stem layers.
+  const up = deck(page, 'A').getByText('♯ +1', { exact: true });
+  if (!(await up.isVisible())) await deck(page, 'A').getByRole('tab', { name: 'EFFETS' }).click();
+  await up.click();
+  await expect(deck(page, 'A').getByText('+1', { exact: true })).toBeVisible();
+  const q = await position(page, 'A');
+  await expect.poll(() => position(page, 'A'), { timeout: 10_000 }).toBeGreaterThan(q + 1);
 });

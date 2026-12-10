@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
+    "@breezystack/lamejs": "^1.2.7",
     "expo": "~58.1.0",
     "expo-auth-session": "~58.0.20",
     "expo-crypto": "~58.0.9",
