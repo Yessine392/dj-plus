@@ -30,6 +30,8 @@ npx expo run:ios        # ou: npx expo run:android
 
 Le moteur audio (`react-native-audio-api`) est un module natif : l'app ne tourne **pas dans Expo Go**, il faut un build de développement (`npx expo run:*` en local ou `npx eas-cli@latest build --profile development`).
 
+**Installer l'appli sur un téléphone ou la publier sur Google Play / l'App Store** : voir [docs/PUBLIER-MOBILE.md](docs/PUBLIER-MOBILE.md) (profils EAS prêts dans `eas.json`).
+
 ## Commandes
 
 - **Hot cues** : pads 1–4 (pose le point s'il est vide, sinon saute dessus ; appui long pour effacer)
