@@ -28,12 +28,9 @@ interface AppState {
   /** Track ids queued for the Auto DJ (played first, before automatic picks). */
   queue: string[];
   autoDj: boolean;
-  /** Hides pads and FX on small screens. */
-  compact: boolean;
   enqueue: (id: string) => void;
   dequeue: (id: string) => void;
   setAutoDj: (on: boolean) => void;
-  setCompact: (on: boolean) => void;
   history: HistoryEntry[];
   historyOpen: boolean;
   setHistoryOpen: (open: boolean) => void;
@@ -127,11 +124,9 @@ export const useApp = create<AppState>((set, get) => {
   return {
     queue: [],
     autoDj: false,
-    compact: false,
     enqueue: (id) => set((s) => (s.queue.includes(id) ? s : { queue: [...s.queue, id] })),
     dequeue: (id) => set((s) => ({ queue: s.queue.filter((q) => q !== id) })),
     setAutoDj: (on) => set({ autoDj: on }),
-    setCompact: (on) => set({ compact: on }),
     history: [],
     historyOpen: false,
     setHistoryOpen: (open) => set({ historyOpen: open }),

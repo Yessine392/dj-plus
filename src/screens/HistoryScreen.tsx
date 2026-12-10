@@ -4,20 +4,24 @@ import { formatTracklist } from '../library/tracklist';
 import { useApp } from '../store';
 import { KeyBadge } from '../ui/KeyBadge';
 import { colors, deckColor } from '../ui/theme';
+import { useT } from '../i18n';
+import { useSettings } from '../settings';
 
 /** The set so far: every track in the order it started playing, ready to share. */
 export function HistoryScreen() {
+  const t = useT();
+  const lang = useSettings((s) => s.lang);
   const history = useApp((s) => s.history);
   const close = () => useApp.getState().setHistoryOpen(false);
   const [note, setNote] = useState<string | null>(null);
   const start = history[0]?.at ?? 0;
 
   const share = async () => {
-    const text = formatTracklist(history, { withDetails: true, title: `Tracklist — DJ + — ${new Date(start).toLocaleDateString('fr-FR')}` });
+    const text = formatTracklist(history, { withDetails: true, title: t('hist.tracklist', { date: new Date(start).toLocaleDateString(lang === 'fr' ? 'fr-FR' : 'en-GB') }) });
     if (Platform.OS === 'web') {
       try {
         await navigator.clipboard.writeText(text);
-        setNote('Tracklist copiée dans le presse-papiers.');
+        setNote(t('hist.copied'));
       } catch {
         setNote(null);
       }
@@ -39,15 +43,15 @@ export function HistoryScreen() {
   return (
     <View style={styles.wrap}>
       <View style={styles.top}>
-        <Text style={styles.h1}>Historique du set</Text>
-        <Pressable onPress={close} hitSlop={12}>
+        <Text style={styles.h1} accessibilityRole="header">{t('hist.title')}</Text>
+        <Pressable onPress={close} hitSlop={12} accessibilityRole="button" accessibilityLabel={t('common.close')}>
           <Text style={styles.close}>✕</Text>
         </Pressable>
       </View>
       <FlatList
         data={history}
         keyExtractor={(e, i) => `${e.id}-${i}`}
-        ListEmptyComponent={<Text style={styles.empty}>Les morceaux apparaissent ici dès que tu lances la lecture.</Text>}
+        ListEmptyComponent={<Text style={styles.empty}>{t('hist.empty')}</Text>}
         renderItem={({ item, index }) => (
           <View style={styles.row}>
             <Text style={styles.time}>{clock(item.at - start)}</Text>
@@ -67,10 +71,10 @@ export function HistoryScreen() {
       {history.length > 0 && (
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <Pressable style={[styles.action, { flex: 1 }]} onPress={share}>
-            <Text style={styles.actionText}>{Platform.OS === 'web' ? 'Copier et télécharger la tracklist' : 'Partager la tracklist'}</Text>
+            <Text style={styles.actionText}>{Platform.OS === 'web' ? t('hist.shareWeb') : t('hist.share')}</Text>
           </Pressable>
           <Pressable style={styles.action} onPress={() => useApp.getState().clearHistory()}>
-            <Text style={[styles.actionText, { color: colors.danger }]}>Vider</Text>
+            <Text style={[styles.actionText, { color: colors.danger }]}>{t('hist.clear')}</Text>
           </Pressable>
         </View>
       )}
