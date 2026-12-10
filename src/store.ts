@@ -1,6 +1,5 @@
 import { create } from 'zustand';
-import { analyseSamples, Deck, type DeckId, type TrackInfo } from './audio/Deck';
-import { toMono } from './audio/analysis';
+import { Deck, featuresOf, type DeckId, type TrackInfo } from './audio/Deck';
 import { loadErrorMessage } from './audio/errors';
 import { engine } from './audio/engine';
 import { forgetTrack, loadPersisted, persistTrack, saveIndex, type TrackAnalysis } from './sources/persist';
@@ -92,11 +91,9 @@ export const useApp = create<AppState>((set, get) => {
         set({ analysing: next.id });
         try {
           const buf = await engine.decode(next.uri, next.headers);
-          const ch: Float32Array[] = [];
-          for (let c = 0; c < buf.numberOfChannels; c++) ch.push(buf.getChannelData(c));
-          // Let the UI breathe between decode and the CPU-heavy part.
-          await new Promise((r) => setTimeout(r, 30));
-          setAnalysis(next.id, analyseSamples(toMono(ch), buf.sampleRate));
+          // Tempo and key are computed in a worker (web) or in small slices (native).
+          const f = await featuresOf(buf, 1, true);
+          setAnalysis(next.id, { ...f.beat!, duration: buf.duration });
         } catch {
           // Unreadable file: remember it so the queue doesn't loop on it.
           setAnalysis(next.id, { bpm: 0, firstBeat: 0, key: null });

@@ -36,9 +36,9 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "npm run setup:web-audio && expo start --web",
-    "test": "node --test \"src/**/*.test.ts\"",
+    "test": "node --test \"src/**/*.test.ts\" \"scripts/*.test.mjs\"",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.tests.json && tsc --noEmit -p e2e",
-    "setup:web-audio": "node node_modules/react-native-audio-api/scripts/setup-rn-audio-api-web.js public/react-native-audio-api",
+    "setup:web-audio": "node node_modules/react-native-audio-api/scripts/setup-rn-audio-api-web.js public/react-native-audio-api && node scripts/build-analysis-worker.mjs",
     "build:web": "npm run setup:web-audio && expo export --platform web",
     "lint": "expo lint",
     "test:e2e": "playwright test"

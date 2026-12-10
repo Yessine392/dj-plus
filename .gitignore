@@ -47,3 +47,4 @@ public/react-native-audio-api/
 /playwright-report/
 /test-results/
 /blob-report/
+public/analysis-worker.js

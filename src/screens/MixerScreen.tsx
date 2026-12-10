@@ -2,6 +2,7 @@ import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-n
 import { DeckPanel } from '../ui/DeckPanel';
 import { AutoDjBar, CrossfaderBar, PhaseMeter, SAMPLER_HINT, SamplerPanel } from '../ui/MasterPanel';
 import { useApp } from '../store';
+import { HeadphonePanel } from '../ui/HeadphonePanel';
 import { colors } from '../ui/theme';
 
 export function MixerScreen() {
@@ -23,6 +24,7 @@ export function MixerScreen() {
           <PhaseMeter />
           <CrossfaderBar />
           <AutoDjBar />
+          <HeadphonePanel />
           {!compact && <SamplerPanel />}
           {!compact && <Text style={styles.hint}>{SAMPLER_HINT}</Text>}
         </View>
@@ -36,6 +38,7 @@ export function MixerScreen() {
       <CrossfaderBar />
       <AutoDjBar />
       <DeckPanel id="B" />
+      <HeadphonePanel />
       {!compact && <SamplerPanel />}
       {!compact && <Text style={styles.hint}>{SAMPLER_HINT}</Text>}
     </ScrollView>
