@@ -1,6 +1,7 @@
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { formatTime } from './src/audio/analysis';
 import { engine } from './src/audio/engine';
 import { LibraryScreen } from './src/screens/LibraryScreen';
@@ -8,6 +9,7 @@ import { MixerScreen } from './src/screens/MixerScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
 import { MidiScreen } from './src/screens/MidiScreen';
 import { useMidi } from './src/midi/midi';
+import { useBackgroundAudio } from './src/native/backgroundAudio';
 import './src/autodj';
 import { useApp } from './src/store';
 import { colors } from './src/ui/theme';
@@ -16,6 +18,14 @@ import { useFrame } from './src/ui/useFrame';
 import { useKeyboard } from './src/ui/useKeyboard';
 
 export default function App() {
+  return (
+    <SafeAreaProvider>
+      <Main />
+    </SafeAreaProvider>
+  );
+}
+
+function Main() {
   const libraryOpen = useApp((s) => s.libraryOpenFor !== null);
   const historyOpen = useApp((s) => s.historyOpen);
   const played = useApp((s) => s.history.length);
@@ -23,6 +33,7 @@ export default function App() {
   const autoDj = useApp((s) => s.autoDj);
   const compact = useApp((s) => s.compact);
   useKeyboard();
+  useBackgroundAudio();
   useFileDrop();
   useEffect(() => {
     void useApp.getState().hydrate();
@@ -31,7 +42,7 @@ export default function App() {
     if (m.supported && Object.keys(m.map).length) void m.enable();
   }, []);
   return (
-    <SafeAreaView style={styles.root}>
+    <SafeAreaView style={styles.root} edges={['top', 'left', 'right', 'bottom']}>
       <StatusBar style="light" />
       <View style={styles.bar}>
         <Text style={styles.logo}>
@@ -63,13 +74,13 @@ export default function App() {
       </View>
       <MixerScreen />
       <Modal visible={libraryOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => useApp.getState().openLibrary(null)}>
-        <View style={[styles.root, { paddingTop: 8 }]}>{libraryOpen && <LibraryScreen />}</View>
+        <SafeAreaView style={[styles.root, { paddingTop: 8 }]} edges={['top', 'bottom']}>{libraryOpen && <LibraryScreen />}</SafeAreaView>
       </Modal>
       <Modal visible={historyOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => useApp.getState().setHistoryOpen(false)}>
-        <View style={[styles.root, { paddingTop: 8 }]}>{historyOpen && <HistoryScreen />}</View>
+        <SafeAreaView style={[styles.root, { paddingTop: 8 }]} edges={['top', 'bottom']}>{historyOpen && <HistoryScreen />}</SafeAreaView>
       </Modal>
       <Modal visible={midi.open} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => midi.setOpen(false)}>
-        <View style={[styles.root, { paddingTop: 8 }]}>{midi.open && <MidiScreen />}</View>
+        <SafeAreaView style={[styles.root, { paddingTop: 8 }]} edges={['top', 'bottom']}>{midi.open && <MidiScreen />}</SafeAreaView>
       </Modal>
     </SafeAreaView>
   );

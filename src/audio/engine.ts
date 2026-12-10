@@ -28,6 +28,11 @@ class MixerEngine {
     return this.ctx;
   }
 
+  /** True once the audio context exists (first user gesture), without creating it. */
+  get started() {
+    return this.ctx !== null;
+  }
+
   deck(id: DeckId): Deck {
     this.ensure();
     return this.decks[id]!;
