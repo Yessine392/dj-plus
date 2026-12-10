@@ -243,3 +243,24 @@ export function detectKey(samples: Float32Array, sampleRate: number): KeyResult 
   }
   return { key: best > 0.2 ? key : null, confidence: Math.max(0, best) };
 }
+
+const LETTER_PC: Record<string, number> = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 };
+
+/**
+ * Camelot code from a written key name, as streaming services give it:
+ * "B minor", "A flat minor", "F sharp major", "C#m", "Ebmaj", "8A" (already Camelot).
+ * Returns null when it can't be read.
+ */
+export function parseKeyName(name: string | null | undefined): Camelot | null {
+  if (!name) return null;
+  const s = name.trim().toLowerCase().replace(/♯/g, '#').replace(/♭/g, 'b');
+  const cam = /^(\d{1,2})([ab])$/.exec(s);
+  if (cam) return parse(`${Number(cam[1])}${cam[2].toUpperCase()}`) ? `${Number(cam[1])}${cam[2].toUpperCase()}` : null;
+  const m = /^([a-g])\s*(#|b(?![a-z])|sharp|flat|-sharp|-flat)?\s*(major|maj|minor|min|m)?$/.exec(s.replace(/\s+/g, ' '));
+  if (!m) return null;
+  let pc = LETTER_PC[m[1]];
+  if (m[2] === '#' || m[2]?.includes('sharp')) pc += 1;
+  if (m[2] === 'b' || m[2]?.includes('flat')) pc -= 1;
+  const minor = m[3] === 'minor' || m[3] === 'min' || m[3] === 'm';
+  return camelotOf(((pc % 12) + 12) % 12, minor);
+}

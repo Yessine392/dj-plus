@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import * as SecureStore from './storage';
 import * as WebBrowser from 'expo-web-browser';
 import type { TrackInfo } from '../audio/Deck';
+import type { OnlineResult, OnlineSource } from './types';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -134,6 +135,10 @@ interface ScTrack {
   access?: 'playable' | 'preview' | 'blocked';
   streamable?: boolean;
   duration: number;
+  isrc?: string | null;
+  bpm?: number | null;
+  key_signature?: string | null;
+  genre?: string | null;
 }
 
 export interface SoundCloudResult {
@@ -142,6 +147,8 @@ export interface SoundCloudResult {
   artist: string;
   artworkUrl?: string;
   durationSec: number;
+  isrc?: string;
+  genre?: string;
 }
 
 const toResult = (t: ScTrack): SoundCloudResult => ({
@@ -150,6 +157,8 @@ const toResult = (t: ScTrack): SoundCloudResult => ({
   artist: t.user?.username ?? '',
   artworkUrl: t.artwork_url ?? undefined,
   durationSec: t.duration / 1000,
+  isrc: t.isrc ?? undefined,
+  genre: t.genre ?? undefined,
 });
 
 /** Full-length playable tracks only: previews and blocked tracks can't be mixed. */
@@ -179,7 +188,37 @@ export async function toTrackInfo(r: SoundCloudResult): Promise<TrackInfo> {
     artist: r.artist,
     uri,
     source: 'soundcloud',
+    ref: r.urn,
     headers: { Authorization: `OAuth ${await accessToken()}` },
     artworkUrl: r.artworkUrl,
   };
 }
+
+const asOnline = (r: SoundCloudResult): OnlineResult => ({
+  source: 'soundcloud',
+  ref: r.urn,
+  title: r.title,
+  artist: r.artist,
+  durationSec: r.durationSec,
+  artworkUrl: r.artworkUrl,
+  isrc: r.isrc,
+  genre: r.genre,
+});
+
+/** SoundCloud as a pluggable online source (see registry.ts). */
+export const soundcloud: OnlineSource = {
+  id: 'soundcloud',
+  label: 'SoundCloud',
+  color: '#ff5500',
+  blurb: 'Le plus grand catalogue de remixes et sets. Compte SoundCloud requis.',
+  setup: 'EXPO_PUBLIC_SOUNDCLOUD_CLIENT_ID + SOUNDCLOUD_CLIENT_ID / SOUNDCLOUD_CLIENT_SECRET (Vercel)',
+  status: () => (!soundcloudConfigured() ? 'unconfigured' : isLoggedIn() ? 'ready' : 'login'),
+  restore: async () => {
+    await restoreSession();
+  },
+  login,
+  logout,
+  search: async (q) => (await searchTracks(q)).map(asOnline),
+  favourites: async () => (await likedTracks()).map(asOnline),
+  toTrackInfo: (r) => toTrackInfo({ urn: r.ref, title: r.title, artist: r.artist, artworkUrl: r.artworkUrl, durationSec: r.durationSec }),
+};

@@ -1,18 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { DeckId, TrackInfo } from '../audio/Deck';
 import { pickLocalTracks } from '../sources/local';
-import * as sc from '../sources/soundcloud';
 import { useApp } from '../store';
 import { PlaylistsTab } from './PlaylistsTab';
+import { OnlineTab } from './OnlineTab';
+import { SourceBadge } from '../ui/SourceBadge';
 import { colors, deckColor } from '../ui/theme';
 import { KeyBadge } from '../ui/KeyBadge';
 import { engine } from '../audio/engine';
 import { queryLibrary, type SortBy } from '../library/query';
 
-type Tab = 'local' | 'soundcloud' | 'playlists';
+type Tab = 'local' | 'online' | 'playlists';
 
-const TAB_LABELS: Record<Tab, string> = { local: 'Mes fichiers', soundcloud: 'SoundCloud', playlists: 'Spotify / Deezer' };
+const TAB_LABELS: Record<Tab, string> = { local: 'Ma biblio', online: 'En ligne', playlists: 'Playlists' };
 
 export function LibraryScreen() {
   const target = useApp((s) => s.libraryOpenFor)!;
@@ -38,7 +39,7 @@ export function LibraryScreen() {
         </Pressable>
       </View>
       <View style={styles.tabs}>
-        {(['local', 'soundcloud', 'playlists'] as Tab[]).map((t) => (
+        {(['local', 'online', 'playlists'] as Tab[]).map((t) => (
           <Pressable key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabOn]}>
             <Text style={styles.tabText} numberOfLines={1}>{TAB_LABELS[t]}</Text>
           </Pressable>
@@ -51,85 +52,12 @@ export function LibraryScreen() {
           onImport={async () => addToLibrary(await pickLocalTracks())}
           onPick={load}
         />
-      ) : tab === 'soundcloud' ? (
-        <SoundCloudTab onPick={load} />
+      ) : tab === 'online' ? (
+        <OnlineTab target={target} onPick={load} />
       ) : (
         <PlaylistsTab onPick={load} />
       )}
     </View>
-  );
-}
-
-function SoundCloudTab({ onPick }: { onPick: (t: TrackInfo) => void }) {
-  const [logged, setLogged] = useState(sc.isLoggedIn());
-  const [q, setQ] = useState('');
-  const [results, setResults] = useState<sc.SoundCloudResult[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    void sc.restoreSession().then(setLogged);
-  }, []);
-
-  const run = async (fn: () => Promise<void>) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await fn();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (!sc.soundcloudConfigured()) {
-    return (
-      <Text style={styles.empty}>
-        SoundCloud n'est pas configuré. Ajoutez EXPO_PUBLIC_SOUNDCLOUD_CLIENT_ID dans le fichier .env (voir README).
-      </Text>
-    );
-  }
-  if (!logged) {
-    return (
-      <Pressable style={styles.action} onPress={() => run(async () => setLogged(await sc.login()))}>
-        <Text style={styles.actionText}>Se connecter à SoundCloud</Text>
-      </Pressable>
-    );
-  }
-  return (
-    <>
-      <View style={styles.searchRow}>
-        <TextInput
-          value={q}
-          onChangeText={setQ}
-          placeholder="Rechercher un morceau…"
-          placeholderTextColor={colors.dim}
-          style={styles.input}
-          returnKeyType="search"
-          onSubmitEditing={() => run(async () => setResults(await sc.searchTracks(q)))}
-        />
-        <Pressable style={styles.smallBtn} onPress={() => run(async () => setResults(await sc.likedTracks()))}>
-          <Text style={styles.tabText}>♥ Likes</Text>
-        </Pressable>
-      </View>
-      {busy && <ActivityIndicator color={colors.text} style={{ margin: 12 }} />}
-      {error && <Text style={[styles.empty, { color: colors.danger }]}>{error}</Text>}
-      <FlatList
-        data={results}
-        keyExtractor={(r) => r.urn}
-        renderItem={({ item }) => (
-          <Row
-            title={item.title}
-            subtitle={`${item.artist} · ${Math.floor(item.durationSec / 60)}:${String(Math.floor(item.durationSec % 60)).padStart(2, '0')}`}
-            onPress={() => run(async () => onPick(await sc.toTrackInfo(item)))}
-          />
-        )}
-      />
-      <Pressable onPress={() => sc.logout().then(() => setLogged(false))}>
-        <Text style={[styles.empty, { textDecorationLine: 'underline' }]}>Se déconnecter</Text>
-      </Pressable>
-    </>
   );
 }
 
@@ -154,7 +82,8 @@ function LocalTab({ target, tracks, onImport, onPick }: { target: DeckId; tracks
   const other = engine.other(target);
   const ref = other.track && other.bpm > 0 ? { bpm: other.currentBpm, key: other.currentKey } : null;
   const [compat, setCompat] = useState(false);
-  const local = tracks.filter((t) => t.source === 'local');
+  // Files and online tracks kept with "+" (Audius, SoundCloud…) live together.
+  const local = tracks;
   const items = queryLibrary(
     local.map((t) => ({ ...t, bpm: analysis[t.id]?.bpm, key: analysis[t.id]?.key })),
     { q, sort, compatibleWith: compat && ref ? ref : null },
@@ -208,7 +137,7 @@ function LocalTab({ target, tracks, onImport, onPick }: { target: DeckId; tracks
         ListEmptyComponent={
           <Text style={styles.empty}>
             {local.length === 0
-              ? "Aucun morceau importé pour l'instant. Importe des fichiers audio (MP3, WAV, AAC, FLAC…)."
+              ? "Aucun morceau pour l'instant. Importe des fichiers audio (MP3, WAV, AAC, FLAC…) ou garde des morceaux de l’onglet En ligne avec +."
               : compat
                 ? 'Aucun morceau compatible avec l’autre deck.'
                 : 'Aucun résultat.'}
@@ -221,10 +150,13 @@ function LocalTab({ target, tracks, onImport, onPick }: { target: DeckId; tracks
                 {played[item.id] ? '✓ ' : ''}
                 {item.title}
               </Text>
-              {!!item.artist && (
-                <Text style={styles.rowSub} numberOfLines={1}>
-                  {item.artist}
-                </Text>
+              {(!!item.artist || item.source !== 'local') && (
+                <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', marginTop: 2 }}>
+                  {item.source !== 'local' && <SourceBadge source={item.source} />}
+                  <Text style={[styles.rowSub, { marginTop: 0, flexShrink: 1 }]} numberOfLines={1}>
+                    {item.artist ?? ''}
+                  </Text>
+                </View>
               )}
             </View>
             <Text style={styles.bpm}>{item.bpm ? item.bpm.toFixed(0) : analysis[item.id] ? '—' : '…'}</Text>
@@ -243,21 +175,6 @@ function LocalTab({ target, tracks, onImport, onPick }: { target: DeckId; tracks
       />
       {local.length > 0 && <Text style={[styles.rowSub, { textAlign: 'center' }]}>Appui long pour retirer · ✓ = déjà joué · + = file d’attente de l’AUTO DJ</Text>}
     </View>
-  );
-}
-
-function Row({ title, subtitle, onPress }: { title: string; subtitle?: string; onPress: () => void }) {
-  return (
-    <Pressable style={styles.row} onPress={onPress}>
-      <Text style={styles.rowTitle} numberOfLines={1}>
-        {title}
-      </Text>
-      {!!subtitle && (
-        <Text style={styles.rowSub} numberOfLines={1}>
-          {subtitle}
-        </Text>
-      )}
-    </Pressable>
   );
 }
 

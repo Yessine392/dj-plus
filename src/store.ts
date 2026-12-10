@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { analyseSamples, Deck, type DeckId, type TrackInfo } from './audio/Deck';
 import { toMono } from './audio/analysis';
 import { engine } from './audio/engine';
+import { resolvePlayable } from './sources/registry';
 import { forgetTrack, loadPersisted, persistTrack, saveIndex, type TrackAnalysis } from './sources/persist';
 
 interface DeckUi {
@@ -66,6 +67,8 @@ const blank: DeckUi = { loading: false, error: null, version: 0 };
 
 let fadeRaf: ReturnType<typeof setTimeout> | null = null;
 let queueRunning = false;
+/** Online tracks that can't be analysed this session (source not connected). */
+const skipped = new Set<string>();
 const markerSig: Partial<Record<DeckId, string>> = {};
 const sigOf = (d: Deck) => `${d.track?.id}|${d.cuePoint.toFixed(3)}|${d.hotCues.join(',')}`;
 
@@ -86,11 +89,18 @@ export const useApp = create<AppState>((set, get) => {
     try {
       for (;;) {
         const s = get();
-        const next = s.library.find((t) => t.source === 'local' && !s.analysis[t.id]);
+        // Online tracks are analysed too (so the AUTO DJ can pick them), except
+        // SoundCloud ones whose source isn't connected right now.
+        const next = s.library.find((t) => !s.analysis[t.id] && !skipped.has(t.id));
         if (!next) break;
         set({ analysing: next.id });
         try {
-          const buf = await engine.decode(next.uri, next.headers);
+          const playable = await resolvePlayable(next).catch(() => null);
+          if (!playable) {
+            skipped.add(next.id);
+            continue;
+          }
+          const buf = await engine.decode(playable.uri, playable.headers);
           const ch: Float32Array[] = [];
           for (let c = 0; c < buf.numberOfChannels; c++) ch.push(buf.getChannelData(c));
           // Let the UI breathe between decode and the CPU-heavy part.
@@ -189,7 +199,8 @@ export const useApp = create<AppState>((set, get) => {
       try {
         await engine.resume();
         const cached = get().analysis[track.id];
-        await engine.deck(id).load(track, cached && cached.bpm > 0 ? cached : null);
+        const playable = await resolvePlayable(track);
+        await engine.deck(id).load(playable, cached && cached.bpm > 0 ? cached : null);
         const deck = engine.deck(id);
         if (deck.track?.id === track.id) {
           markerSig[id] = sigOf(deck);
