@@ -15,10 +15,13 @@ interface Props {
   thickness?: number;
   /** Vertical sliders: true puts `max` at the top. */
   invert?: boolean;
+  /** Screen-reader name and value. */
+  a11yLabel?: string;
+  a11yValue?: string;
 }
 
 /** Touch fader used for tempo, channel volume and the crossfader. */
-export function Slider({ value, min, max, onChange, vertical, resetValue, color = colors.text, length = 160, thickness = 36, invert = true }: Props) {
+export function Slider({ value, min, max, onChange, vertical, resetValue, color = colors.text, length = 160, thickness = 36, invert = true, a11yLabel, a11yValue }: Props) {
   const size = useRef(length);
   const lastTap = useRef(0);
   const startVal = useRef(value);
@@ -56,6 +59,18 @@ export function Slider({ value, min, max, onChange, vertical, resetValue, color 
     <View
       {...pan.panHandlers}
       onLayout={onLayout}
+      accessible
+      accessibilityRole="adjustable"
+      accessibilityLabel={a11yLabel}
+      accessibilityValue={{ text: a11yValue ?? `${Math.round(t * 100)} %` }}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }, { name: 'activate' }]}
+      onAccessibilityAction={(e) => {
+        const step = (max - min) / 20;
+        const name = e.nativeEvent.actionName;
+        if (name === 'increment') onChange(clamp(value + step));
+        else if (name === 'decrement') onChange(clamp(value - step));
+        else if (resetValue !== undefined) onChange(resetValue);
+      }}
       style={[vertical ? { height: length, width: thickness } : { width: '100%', height: thickness }, styles.track]}
     >
       <View style={[styles.rail, vertical ? { width: 4, height: '100%' } : { height: 4, width: '100%' }]} />

@@ -1,14 +1,26 @@
-import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { DeckPanel } from '../ui/DeckPanel';
-import { AutoDjBar, CrossfaderBar, PhaseMeter, SAMPLER_HINT, SamplerPanel } from '../ui/MasterPanel';
-import { useApp } from '../store';
-import { colors } from '../ui/theme';
+import { AutoDjBar, CrossfaderBar, PhaseMeter, SamplerPanel } from '../ui/MasterPanel';
+import { useSettings } from '../settings';
+
+/** Width of the mixer column between the decks on phones held sideways. */
+const CENTER = 190;
+
+export type MixerLayout = 'portrait' | 'landscape' | 'wide';
+
+/** Phones upright stack the decks, phones sideways put them side by side, big screens show everything. */
+export function mixerLayout(width: number, height: number): MixerLayout {
+  if (width > height && height < 600 && width >= 560) return 'landscape';
+  if (width >= 900) return 'wide';
+  return 'portrait';
+}
 
 export function MixerScreen() {
-  const { width } = useWindowDimensions();
-  const compact = useApp((s) => s.compact);
-  // Tablets and desktop browsers: decks side by side, crossfader and sampler underneath.
-  if (width >= 900) {
+  const { width, height } = useWindowDimensions();
+  const compact = useSettings((s) => s.compact);
+  const layout = mixerLayout(width, height);
+
+  if (layout === 'wide') {
     return (
       <ScrollView contentContainerStyle={styles.wrap}>
         <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -24,25 +36,47 @@ export function MixerScreen() {
           <CrossfaderBar />
           <AutoDjBar />
           {!compact && <SamplerPanel />}
-          {!compact && <Text style={styles.hint}>{SAMPLER_HINT}</Text>}
         </View>
       </ScrollView>
     );
   }
+
+  if (layout === 'landscape') {
+    // Decks left and right, the mixer in the middle, like a real controller.
+    const deckWidth = (width - CENTER - 40) / 2;
+    const narrow = deckWidth < 310;
+    return (
+      <ScrollView contentContainerStyle={[styles.wrap, { paddingHorizontal: 12 }]}>
+        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
+          <View style={{ flex: 1 }}>
+            <DeckPanel id="A" layout="tabs" narrow={narrow} />
+          </View>
+          <View style={{ width: CENTER, gap: 10, paddingTop: 4 }}>
+            <PhaseMeter />
+            <CrossfaderBar />
+            <AutoDjBar />
+            {!compact && <SamplerPanel />}
+          </View>
+          <View style={{ flex: 1 }}>
+            <DeckPanel id="B" layout="tabs" narrow={narrow} />
+          </View>
+        </View>
+      </ScrollView>
+    );
+  }
+
   return (
     <ScrollView contentContainerStyle={styles.wrap}>
-      <DeckPanel id="A" />
+      <DeckPanel id="A" layout="tabs" narrow={width < 360} />
       <PhaseMeter />
       <CrossfaderBar />
       <AutoDjBar />
-      <DeckPanel id="B" />
+      <DeckPanel id="B" layout="tabs" narrow={width < 360} />
       {!compact && <SamplerPanel />}
-      {!compact && <Text style={styles.hint}>{SAMPLER_HINT}</Text>}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   wrap: { padding: 10, gap: 10 },
-  hint: { color: colors.dim, fontSize: 10, textAlign: 'center' },
 });

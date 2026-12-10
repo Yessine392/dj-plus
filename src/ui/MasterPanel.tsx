@@ -9,15 +9,19 @@ import { colors, deckColor } from './theme';
 import type { Deck } from '../audio/Deck';
 import { skipNext } from '../autodj';
 import { useFrame } from './useFrame';
+import { useT } from '../i18n';
+import type { StringKey } from '../i18n/strings';
+import { HelpZone } from './Help';
 
 /** Crossfader + automatic transition. */
 export function CrossfaderBar() {
+  const t = useT();
   const crossfader = useApp((s) => s.crossfader);
   const setCrossfader = useApp((s) => s.setCrossfader);
   const autoFade = useApp((s) => s.autoFade);
   const startAutoFade = useApp((s) => s.startAutoFade);
   return (
-    <View style={styles.xfade}>
+    <HelpZone id="crossfader" style={styles.xfade}>
       <Text style={[styles.label, { color: colors.deckA }]}>A</Text>
       <View style={{ flex: 1 }}>
         <Slider
@@ -25,6 +29,8 @@ export function CrossfaderBar() {
           min={-1}
           max={1}
           resetValue={0}
+          a11yLabel={t('a11y.crossfader')}
+          a11yValue={crossfader < -0.05 ? `A ${Math.round(-crossfader * 100)} %` : crossfader > 0.05 ? `B ${Math.round(crossfader * 100)} %` : 'A = B'}
           onChange={(x) => {
             if (useApp.getState().autoFade) startAutoFade(); // grabbing the fader cancels AUTO
             setCrossfader(x);
@@ -32,10 +38,16 @@ export function CrossfaderBar() {
         />
       </View>
       <Text style={[styles.label, { color: colors.deckB }]}>B</Text>
-      <Pressable style={[styles.auto, autoFade && { backgroundColor: colors.cue }]} onPress={startAutoFade}>
+      <Pressable
+        style={[styles.auto, autoFade && { backgroundColor: colors.cue }]}
+        onPress={startAutoFade}
+        accessibilityRole="button"
+        accessibilityState={{ busy: autoFade }}
+        accessibilityLabel={t('a11y.autoFade')}
+      >
         <Text style={[styles.autoText, autoFade && { color: '#000' }]}>AUTO{'\n'}⇄</Text>
       </Pressable>
-    </View>
+    </HelpZone>
   );
 }
 
@@ -44,6 +56,7 @@ export function CrossfaderBar() {
  * apart their beats are (needle left = B late, right = B early). Centre = in phase.
  */
 export function PhaseMeter() {
+  const t = useT();
   const a = engine.deck('A');
   const b = engine.deck('B');
   useFrame(a.isPlaying || b.isPlaying);
@@ -57,7 +70,7 @@ export function PhaseMeter() {
   const inPhase = Math.abs(diff) < 0.04;
   const tempoOk = Math.abs(a.currentBpm - b.currentBpm) < 0.05 || Math.abs(a.currentBpm / 2 - b.currentBpm) < 0.05 || Math.abs(a.currentBpm * 2 - b.currentBpm) < 0.05;
   return (
-    <View style={styles.phase}>
+    <HelpZone id="phase" style={styles.phase}>
       <BeatLights deck={a} />
       <View style={styles.phaseTrack}>
         <View style={styles.phaseCentre} />
@@ -70,12 +83,12 @@ export function PhaseMeter() {
           />
         )}
         <Text style={styles.phaseText}>
-          {both ? (inPhase ? 'calés ✓' : `${ms > 0 ? '+' : ''}${ms} ms`) : 'phase'}
-          {tempoOk ? '' : ' · tempo ≠'}
+          {both ? (inPhase ? t('phase.ok') : `${ms > 0 ? '+' : ''}${ms} ms`) : t('phase.label')}
+          {tempoOk ? '' : t('phase.tempoDiff')}
         </Text>
       </View>
       <BeatLights deck={b} />
-    </View>
+    </HelpZone>
   );
 }
 
@@ -95,6 +108,7 @@ function BeatLights({ deck }: { deck: Deck }) {
 
 /** Auto DJ status: what comes next, with a skip button. */
 export function AutoDjBar() {
+  const t = useT();
   const on = useApp((s) => s.autoDj);
   const queue = useApp((s) => s.queue.length);
   const crossfader = useApp((s) => s.crossfader);
@@ -107,25 +121,26 @@ export function AutoDjBar() {
   const beat = live.currentBpm > 0 ? 60 / live.currentBpm : 0.5;
   const mixIn = Math.max(0, live.remaining - 16 * beat);
   return (
-    <View style={styles.autodj}>
+    <HelpZone id="autodj" style={styles.autodj}>
       <Text style={[styles.autodjText, { color: colors.play, fontWeight: '800' }]}>AUTO DJ</Text>
       <Text style={styles.autodjText} numberOfLines={1}>
         {next.track && !next.isPlaying
-          ? `Suivant sur ${nextId} : ${next.track.title}${next.currentKey ? ` · ${next.currentKey}` : ''}${next.bpm ? ` · ${next.bpm.toFixed(0)} BPM` : ''}${live.isPlaying ? ` · mix dans ${Math.ceil(mixIn)} s` : ''}`
+          ? `${t('autodj.next', { deck: nextId, title: next.track.title })}${next.currentKey ? ` · ${next.currentKey}` : ''}${next.bpm ? ` · ${next.bpm.toFixed(0)} BPM` : ''}${live.isPlaying ? t('autodj.mixIn', { s: Math.ceil(mixIn) }) : ''}`
           : next.isPlaying && live.isPlaying
-            ? 'Transition en cours…'
-            : 'Choix du prochain morceau…'}
-        {queue ? ` · ${queue} en file` : ''}
+            ? t('autodj.transition')
+            : t('autodj.choosing')}
+        {queue ? t('autodj.queued', { n: queue }) : ''}
       </Text>
-      <Pressable style={styles.skip} onPress={() => void skipNext()}>
-        <Text style={styles.autodjText}>Autre ⏭</Text>
+      <Pressable style={styles.skip} onPress={() => void skipNext()} accessibilityRole="button">
+        <Text style={styles.autodjText}>{t('autodj.skip')}</Text>
       </Pressable>
-    </View>
+    </HelpZone>
   );
 }
 
 /** Sampler pads + sampler and master volume. */
 export function SamplerPanel() {
+  const t = useT();
   const sampler = engine.sampler;
   const [, setV] = useState(0);
   const refresh = () => setV((x) => x + 1);
@@ -149,7 +164,7 @@ export function SamplerPanel() {
   };
 
   return (
-    <View style={styles.panel}>
+    <HelpZone id="sampler" style={styles.panel}>
       <View style={styles.pads}>
         {sampler.pads.map((p, i) => {
           const on = sampler.isPlaying(i);
@@ -164,9 +179,12 @@ export function SamplerPanel() {
               }}
               onLongPress={() => void replace(i)}
               delayLongPress={600}
+              accessibilityRole="button"
+              accessibilityLabel={t('a11y.samplerPad', { name: padName(p.name) })}
+              accessibilityHint={p.custom ? p.name : undefined}
             >
               <Text style={[styles.padText, on && { color: '#000' }]} numberOfLines={1}>
-                {p.name}
+                {padName(p.name)}
               </Text>
               {Platform.OS === 'web' && <Text style={[styles.key, on && { color: '#000' }]}>{'ZXCVBN'[i]}</Text>}
             </Pressable>
@@ -177,31 +195,36 @@ export function SamplerPanel() {
         <Knob label="SAMPLER" value={sampler.volume} min={0} max={1} center={0.8} onChange={(v) => { sampler.setVolume(v); refresh(); }} size={38} showKill={false} />
         <Knob label="MASTER" value={engine.masterVolume} min={0} max={1} center={1} onChange={(v) => { engine.setMasterVolume(v); refresh(); }} size={38} showKill={false} />
       </View>
-    </View>
+    </HelpZone>
   );
-}
 
-export const SAMPLER_HINT = 'Sampler : appui long sur un pad pour le remplacer par ton propre son (encore un appui long pour revenir au son d’origine)';
+  /** Built-in pad names that read differently in English. */
+  function padName(name: string) {
+    const key = `sampler.${name}` as StringKey;
+    const translated = t(key);
+    return translated === key ? name : translated;
+  }
+}
 
 const styles = StyleSheet.create({
   xfade: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12 },
   label: { fontWeight: '800', fontSize: 16 },
-  auto: { width: 52, height: 40, borderRadius: 8, borderWidth: 1, borderColor: colors.cue, alignItems: 'center', justifyContent: 'center' },
+  auto: { width: 52, height: 44, borderRadius: 8, borderWidth: 1, borderColor: colors.cue, alignItems: 'center', justifyContent: 'center' },
   autoText: { color: colors.cue, fontSize: 10, fontWeight: '800', textAlign: 'center' },
   panel: { backgroundColor: colors.panel, borderRadius: 12, padding: 10, flexDirection: 'row', alignItems: 'center', gap: 8 },
   pads: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  pad: { flexBasis: '30%', flexGrow: 1, height: 40, borderRadius: 6, borderWidth: 1, backgroundColor: colors.panelHi, alignItems: 'center', justifyContent: 'center' },
-  padText: { color: colors.text, fontWeight: '800', fontSize: 11 },
+  pad: { flexBasis: '30%', flexGrow: 1, height: 44, borderRadius: 6, borderWidth: 1, backgroundColor: colors.panelHi, alignItems: 'center', justifyContent: 'center' },
+  padText: { color: colors.text, fontWeight: '800', fontSize: 12 },
   key: { color: colors.dim, fontSize: 9 },
   knobs: { flexDirection: 'column', gap: 2 },
   autodj: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: '#4ade8055' },
   autodjText: { color: colors.text, fontSize: 12, flexShrink: 1 },
-  skip: { marginLeft: 'auto', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: colors.panelHi },
+  skip: { marginLeft: 'auto', paddingHorizontal: 10, minHeight: 34, justifyContent: 'center', borderRadius: 6, backgroundColor: colors.panelHi },
   phase: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
   lights: { flexDirection: 'row', gap: 3 },
   light: { width: 10, height: 10, borderRadius: 2, borderWidth: 1 },
   phaseTrack: { flex: 1, height: 18, borderRadius: 4, backgroundColor: colors.panel, justifyContent: 'center', overflow: 'hidden' },
   phaseCentre: { position: 'absolute', left: '50%', width: 1, top: 0, bottom: 0, backgroundColor: colors.dim },
   needle: { position: 'absolute', width: 4, marginLeft: -2, top: 2, bottom: 2, borderRadius: 2 },
-  phaseText: { color: colors.dim, fontSize: 10, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  phaseText: { color: colors.dim, fontSize: 11, textAlign: 'center', fontVariant: ['tabular-nums'] },
 });

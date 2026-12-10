@@ -6,12 +6,14 @@ import { findOnSoundCloud, type ImportedPlaylist, type MatchState, type Playlist
 import * as sc from '../sources/soundcloud';
 import * as sp from '../sources/spotify';
 import { colors } from '../ui/theme';
+import { useT } from '../i18n';
 
 /** Matches are kept for the session so re-opening a playlist is instant. */
 const matchCache = new Map<string, MatchState>();
 const keyOf = (t: { artist: string; title: string }) => `${t.artist}|${t.title}`.toLowerCase();
 
 export function PlaylistsTab({ onPick }: { onPick: (t: TrackInfo) => void }) {
+  const t = useT();
   const [list, setList] = useState<PlaylistSummary[]>([]);
   const [open, setOpen] = useState<ImportedPlaylist | null>(null);
   const [spLogged, setSpLogged] = useState(sp.spotifyLoggedIn());
@@ -44,30 +46,29 @@ export function PlaylistsTab({ onPick }: { onPick: (t: TrackInfo) => void }) {
   return (
     <View style={{ flex: 1, gap: 8 }}>
       <Text style={styles.hint}>
-        Spotify et Deezer ne donnent pas l'audio aux apps DJ. On importe tes playlists et on retrouve chaque morceau sur
-        SoundCloud pour le mixer.
+        {t('pl.intro')}
       </Text>
-      {!sc.isLoggedIn() && <Text style={[styles.hint, { color: colors.cue }]}>Connecte d'abord SoundCloud (onglet SoundCloud) pour lire les morceaux.</Text>}
+      {!sc.isLoggedIn() && <Text style={[styles.hint, { color: colors.cue }]}>{t('pl.needSc')}</Text>}
 
       {sp.spotifyConfigured() ? (
         spLogged ? (
           <Pressable style={styles.action} onPress={() => run(async () => merge(await sp.spotifyPlaylists()))}>
-            <Text style={styles.actionText}>Charger mes playlists Spotify</Text>
+            <Text style={styles.actionText}>{t('pl.spLoad')}</Text>
           </Pressable>
         ) : (
           <Pressable style={[styles.action, { backgroundColor: '#1db95433' }]} onPress={() => run(async () => setSpLogged(await sp.loginSpotify()))}>
-            <Text style={styles.actionText}>Se connecter à Spotify</Text>
+            <Text style={styles.actionText}>{t('pl.spLogin')}</Text>
           </Pressable>
         )
       ) : (
-        <Text style={styles.hint}>Spotify : ajoute EXPO_PUBLIC_SPOTIFY_CLIENT_ID dans .env pour activer l'import.</Text>
+        <Text style={styles.hint}>{t('pl.spMissing')}</Text>
       )}
 
       <View style={styles.searchRow}>
         <TextInput
           value={deezerLink}
           onChangeText={setDeezerLink}
-          placeholder="Lien de playlist ou de profil Deezer"
+          placeholder={t('pl.deezerPlaceholder')}
           placeholderTextColor={colors.dim}
           autoCapitalize="none"
           style={styles.input}
@@ -77,13 +78,13 @@ export function PlaylistsTab({ onPick }: { onPick: (t: TrackInfo) => void }) {
           onPress={() =>
             run(async () => {
               const link = await dz.parseDeezerLink(deezerLink);
-              if (!link) throw new Error('Lien Deezer non reconnu');
+              if (!link) throw new Error(t('pl.badDeezer'));
               merge(link.kind === 'profile' ? await dz.deezerProfilePlaylists(link.id) : [await dz.deezerPlaylistSummary(link.id)]);
               setDeezerLink('');
             })
           }
         >
-          <Text style={styles.actionText}>Importer</Text>
+          <Text style={styles.actionText}>{t('pl.import')}</Text>
         </Pressable>
       </View>
 
@@ -103,7 +104,7 @@ export function PlaylistsTab({ onPick }: { onPick: (t: TrackInfo) => void }) {
             </Text>
             <Text style={styles.rowSub}>
               {item.service === 'spotify' ? 'Spotify' : 'Deezer'}
-              {item.count !== undefined ? ` · ${item.count} titres` : ''}
+              {item.count !== undefined ? ` · ${t('pl.tracks', { n: item.count })}` : ''}
             </Text>
           </Pressable>
         )}
@@ -113,6 +114,7 @@ export function PlaylistsTab({ onPick }: { onPick: (t: TrackInfo) => void }) {
 }
 
 function PlaylistView({ playlist, onBack, onPick }: { playlist: ImportedPlaylist; onBack: () => void; onPick: (t: TrackInfo) => void }) {
+  const t = useT();
   const [, rerender] = useState(0);
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -121,13 +123,13 @@ function PlaylistView({ playlist, onBack, onPick }: { playlist: ImportedPlaylist
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      for (const t of playlist.tracks) {
+      for (const track of playlist.tracks) {
         if (cancelled) return;
-        const k = keyOf(t);
+        const k = keyOf(track);
         if (matchCache.has(k) && matchCache.get(k)!.status !== 'error') continue;
         matchCache.set(k, { status: 'searching' });
         rerender((x) => x + 1);
-        matchCache.set(k, await findOnSoundCloud(t));
+        matchCache.set(k, await findOnSoundCloud(track));
         rerender((x) => x + 1);
       }
     })();
@@ -136,16 +138,16 @@ function PlaylistView({ playlist, onBack, onPick }: { playlist: ImportedPlaylist
     };
   }, [playlist]);
 
-  const found = playlist.tracks.filter((t) => matchCache.get(keyOf(t))?.status === 'found').length;
+  const found = playlist.tracks.filter((x) => matchCache.get(keyOf(x))?.status === 'found').length;
 
   return (
     <View style={{ flex: 1, gap: 8 }}>
-      <Pressable onPress={onBack}>
-        <Text style={styles.hint}>‹ Retour aux playlists</Text>
+      <Pressable onPress={onBack} accessibilityRole="button" style={{ minHeight: 36, justifyContent: 'center' }}>
+        <Text style={styles.hint}>{t('pl.back')}</Text>
       </Pressable>
       <Text style={styles.rowTitle}>{playlist.name}</Text>
       <Text style={styles.rowSub}>
-        {found} / {playlist.tracks.length} trouvés sur SoundCloud
+        {t('pl.found', { found, total: playlist.tracks.length })}
       </Text>
       {error && <Text style={[styles.hint, { color: colors.danger }]}>{error}</Text>}
       <FlatList
@@ -155,7 +157,7 @@ function PlaylistView({ playlist, onBack, onPick }: { playlist: ImportedPlaylist
           const k = keyOf(item);
           const m = matchCache.get(k) ?? { status: 'pending' };
           const badge =
-            m.status === 'found' ? '✓ SoundCloud' : m.status === 'missing' ? 'introuvable' : m.status === 'error' ? 'erreur' : '…';
+            m.status === 'found' ? '✓ SoundCloud' : m.status === 'missing' ? t('pl.missing') : m.status === 'error' ? t('pl.error') : '…';
           return (
             <Pressable
               style={[styles.row, m.status !== 'found' && { opacity: 0.5 }]}
