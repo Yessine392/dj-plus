@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { analyseSamples, Deck, type DeckId, type TrackInfo } from './audio/Deck';
 import { toMono } from './audio/analysis';
+import { loadErrorMessage } from './audio/errors';
 import { engine } from './audio/engine';
 import { forgetTrack, loadPersisted, persistTrack, saveIndex, type TrackAnalysis } from './sources/persist';
 
@@ -198,7 +199,7 @@ export const useApp = create<AppState>((set, get) => {
         }
         patch({ loading: false });
       } catch (e) {
-        patch({ loading: false, error: e instanceof Error ? e.message : String(e) });
+        patch({ loading: false, error: loadErrorMessage(e) });
       }
     },
     saveDeckAnalysis: (id) => {
@@ -239,3 +240,4 @@ export const useApp = create<AppState>((set, get) => {
     },
   };
 });
+

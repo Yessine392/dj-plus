@@ -56,7 +56,7 @@ export function DeckPanel({ id }: { id: DeckId }) {
 
   return (
     <LiveFrame deck={deck} color={color} onStopped={() => touch(id)}>
-      <Pressable style={styles.header} onPress={() => openLibrary(id)}>
+      <Pressable testID={`deck-${id}-load`} style={styles.header} onPress={() => openLibrary(id)}>
         <Text style={[styles.deckId, { color }]}>{id}</Text>
         <View style={{ flex: 1 }}>
           <Text style={styles.title} numberOfLines={1}>
@@ -115,7 +115,7 @@ export function DeckPanel({ id }: { id: DeckId }) {
           <Pressable style={[styles.btn, styles.cueBtn]} onPress={act(() => deck.cue())}>
             <Text style={[styles.btnText, { color: colors.cue }]}>CUE</Text>
           </Pressable>
-          <Pressable style={[styles.btn, deck.isPlaying && { backgroundColor: colors.play }]} onPress={act(() => deck.toggle())}>
+          <Pressable testID={`deck-${id}-play`} style={[styles.btn, deck.isPlaying && { backgroundColor: colors.play }]} onPress={act(() => deck.toggle())}>
             <Text style={[styles.btnText, deck.isPlaying && { color: '#000' }]}>{deck.isPlaying ? '❚❚' : '▶'}</Text>
           </Pressable>
           <Pressable style={styles.btn} onPress={act(() => deck.syncTo(engine.other(id)))}>
@@ -220,7 +220,7 @@ export function DeckPanel({ id }: { id: DeckId }) {
       </View>
       <Text style={styles.hint}>
         Pads : HOT CUE (appui long pour effacer) · BOUCLE · ROLL (maintenir : boucle puis retour là où le morceau en serait) · SAUT en temps ·
-        Q : quantize · ÷2 ×2 TAP : corriger le BPM · ◀︎ ▶︎ (maintenir) : caler à l'oreille · TEMPS FX : durée de l'écho et du TRANS
+        Q : quantize · ÷2 ×2 TAP : corriger le BPM · ◀︎ ▶︎ (maintenir) : caler à l’oreille · TEMPS FX : durée de l’écho et du TRANS
       </Text>
       </>)}
     </LiveFrame>
@@ -332,7 +332,11 @@ function LiveFrame({ deck, color, children, onStopped }: { deck: Deck; color: st
   });
   const ending = deck.isPlaying && deck.duration > 0 && deck.remaining < 30;
   const blink = ending && Math.floor(Date.now() / 400) % 2 === 0;
-  return <View style={[styles.deck, { borderColor: blink ? colors.danger : color }]}>{children}</View>;
+  return (
+    <View testID={`deck-${deck.id}`} style={[styles.deck, { borderColor: blink ? colors.danger : color }]}>
+      {children}
+    </View>
+  );
 }
 
 function LiveTime({ deck }: { deck: Deck }) {

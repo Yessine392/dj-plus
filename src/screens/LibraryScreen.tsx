@@ -86,7 +86,7 @@ function SoundCloudTab({ onPick }: { onPick: (t: TrackInfo) => void }) {
   if (!sc.soundcloudConfigured()) {
     return (
       <Text style={styles.empty}>
-        SoundCloud n'est pas configuré. Ajoutez EXPO_PUBLIC_SOUNDCLOUD_CLIENT_ID dans le fichier .env (voir README).
+        SoundCloud n’est pas configuré. Ajoutez EXPO_PUBLIC_SOUNDCLOUD_CLIENT_ID dans le fichier .env (voir README).
       </Text>
     );
   }
@@ -192,15 +192,6 @@ function LocalTab({ target, tracks, onImport, onPick }: { target: DeckId; tracks
           </Pressable>
         )}
       </View>
-      {pending > 0 && (
-        <View style={styles.analysing}>
-          <ActivityIndicator size="small" color={colors.dim} />
-          <Text style={styles.rowSub} numberOfLines={1}>
-            Analyse BPM / tonalité : {pending} restant{pending > 1 ? 's' : ''}
-            {analysing ? ` · ${local.find((t) => t.id === analysing)?.title ?? ''}` : ''}
-          </Text>
-        </View>
-      )}
       <FlatList
         data={items}
         keyExtractor={(t) => t.id}
@@ -241,6 +232,17 @@ function LocalTab({ target, tracks, onImport, onPick }: { target: DeckId; tracks
           </Pressable>
         )}
       />
+      {/* Below the list: if it sat above, the rows would jump when the analysis
+          ends, and a tap at that moment would miss or load the wrong track. */}
+      {pending > 0 && (
+        <View style={styles.analysing}>
+          <ActivityIndicator size="small" color={colors.dim} />
+          <Text style={styles.rowSub} numberOfLines={1}>
+            Analyse BPM / tonalité : {pending} restant{pending > 1 ? 's' : ''}
+            {analysing ? ` · ${local.find((t) => t.id === analysing)?.title ?? ''}` : ''}
+          </Text>
+        </View>
+      )}
       {local.length > 0 && <Text style={[styles.rowSub, { textAlign: 'center' }]}>Appui long pour retirer · ✓ = déjà joué · + = file d’attente de l’AUTO DJ</Text>}
     </View>
   );
