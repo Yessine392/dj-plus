@@ -141,3 +141,20 @@ test('l’AUTO DJ saute un fichier illisible et lance le morceau suivant', async
   await expect(deck(page, 'A').getByText('Beat 120', { exact: true })).toBeVisible();
   await expect.poll(() => position(page, 'A'), { timeout: 10_000 }).toBeGreaterThan(1);
 });
+
+test('stems : séparation pendant la lecture, sans coupure', async ({ page }) => {
+  await loadOnDeck(page, 'A', BEAT_120, [BEAT_120]);
+  await page.getByTestId('deck-A-play').click();
+  await deck(page, 'A').getByText('✂ STEMS', { exact: true }).click();
+  await expect(deck(page, 'A').getByText(/^VOIX/)).toBeVisible({ timeout: 30_000 });
+  // Still playing, on the stems now: the playhead keeps moving.
+  const p = await position(page, 'A');
+  await expect.poll(() => position(page, 'A'), { timeout: 10_000 }).toBeGreaterThan(p + 1);
+  // Transposing goes through the time-stretched stem layers.
+  const up = deck(page, 'A').getByText('♯ +1', { exact: true });
+  if (!(await up.isVisible())) await deck(page, 'A').getByRole('tab', { name: 'EFFETS' }).click();
+  await up.click();
+  await expect(deck(page, 'A').getByText('+1', { exact: true })).toBeVisible();
+  const q = await position(page, 'A');
+  await expect.poll(() => position(page, 'A'), { timeout: 10_000 }).toBeGreaterThan(q + 1);
+});
