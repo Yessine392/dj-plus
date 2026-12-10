@@ -1,3 +1,4 @@
+import { sourceLabel } from './SourceBadge';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { DETAIL_RATE, EQ_MAX_DB, EQ_MIN_DB, type Deck, type DeckId, type EqBand } from '../audio/Deck';
@@ -63,7 +64,7 @@ export function DeckPanel({ id }: { id: DeckId }) {
             {deck.track?.title ?? 'Touchez pour charger un morceau'}
           </Text>
           <Text style={styles.artist} numberOfLines={1}>
-            {ui.error ? `⚠ ${ui.error}` : deck.track?.artist ?? (deck.track?.source === 'soundcloud' ? 'SoundCloud' : ' ')}
+            {ui.error ? `⚠ ${ui.error}` : deck.track?.artist ?? (deck.track && deck.track.source !== 'local' ? sourceLabel(deck.track.source) : ' ')}
           </Text>
         </View>
         <View style={{ alignItems: 'flex-end' }}>

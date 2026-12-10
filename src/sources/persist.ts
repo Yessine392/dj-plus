@@ -75,17 +75,19 @@ export async function loadPersisted(): Promise<Persisted> {
   const empty: Persisted = { tracks: [], analysis: {} };
   try {
     if (isWeb) {
-      const meta = JSON.parse(globalThis.localStorage?.getItem(META_KEY) ?? '{}') as Partial<Persisted>;
+      const meta = JSON.parse(globalThis.localStorage?.getItem(META_KEY) ?? '{}') as Partial<Persisted> & { online?: TrackInfo[] };
       const rows = ((await idb('readonly', (s) => s.getAll())) ?? []) as StoredTrack[];
       const tracks: TrackInfo[] = rows
         .sort((a, b) => a.addedAt - b.addedAt)
         .map((r) => ({ id: r.id, title: r.title, artist: r.artist, addedAt: r.addedAt, uri: URL.createObjectURL(r.blob), source: 'local' }));
-      return { tracks, analysis: meta.analysis ?? {} };
+      // Online tracks (Audius, SoundCloud…) are only metadata: they live in localStorage.
+      const online = (meta.online ?? []).filter((t) => !tracks.some((x) => x.id === t.id));
+      return { tracks: [...tracks, ...online].sort((a, b) => (a.addedAt ?? 0) - (b.addedAt ?? 0)), analysis: meta.analysis ?? {} };
     }
     const f = indexFile();
     if (!f.exists) return empty;
     const data = JSON.parse(await f.text()) as Partial<Persisted>;
-    const tracks = (data.tracks ?? []).filter((t) => new File(t.uri).exists);
+    const tracks = (data.tracks ?? []).filter((t) => t.source !== 'local' || new File(t.uri).exists);
     return { tracks, analysis: data.analysis ?? {} };
   } catch {
     return empty;
@@ -132,11 +134,13 @@ export function saveIndex(data: Persisted) {
   timer = setTimeout(() => {
     timer = null;
     try {
+      // Tokens and signed URLs expire: online tracks are re-resolved when loaded.
+      const online = data.tracks.filter((t) => t.source !== 'local').map(({ headers: _h, ...t }) => t);
       if (isWeb) {
-        globalThis.localStorage?.setItem(META_KEY, JSON.stringify({ analysis: data.analysis }));
+        globalThis.localStorage?.setItem(META_KEY, JSON.stringify({ analysis: data.analysis, online }));
       } else {
         const local = data.tracks.filter((t) => t.source === 'local');
-        void indexFile().write(JSON.stringify({ tracks: local, analysis: data.analysis }));
+        void indexFile().write(JSON.stringify({ tracks: [...local, ...online], analysis: data.analysis }));
       }
     } catch {
       // storage full or blocked: keep going in memory

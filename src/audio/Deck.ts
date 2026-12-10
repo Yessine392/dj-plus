@@ -25,7 +25,9 @@ export interface TrackInfo {
   artist?: string;
   /** file://, content:// or https:// URI the decoder can read. */
   uri: string;
-  source: 'local' | 'soundcloud';
+  source: 'local' | 'soundcloud' | 'audius' | 'jamendo';
+  /** Id of the track on its online source, used to get a fresh stream URL. */
+  ref?: string;
   /** Extra headers needed to fetch the audio (e.g. SoundCloud OAuth). */
   headers?: Record<string, string>;
   artworkUrl?: string;

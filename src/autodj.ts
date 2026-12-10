@@ -30,7 +30,6 @@ function nextTrackId(target: Deck | null, onDecks: Set<string>) {
   const queued = s.queue.find((id) => !onDecks.has(id) && !failed.has(id) && s.library.some((t) => t.id === id));
   if (queued) return queued;
   const items = s.library
-    .filter((t) => t.source === 'local')
     .map((t) => ({ ...t, bpm: s.analysis[t.id]?.bpm, key: s.analysis[t.id]?.key }));
   const exclude = new Set([...Object.keys(s.played), ...onDecks, ...failed]);
   const ref = target?.track && target.bpm > 0 ? { bpm: target.currentBpm, key: target.currentKey } : null;
