@@ -26,13 +26,14 @@ export const STEM_LABELS: Record<StemName, string> = { vocals: 'VOIX', drums: 'B
  * Separated audio. Drums and bass are mono (they sit in the centre of almost every
  * mix), vocals and instruments are stereo. Same length / rate as the source.
  */
+type F32 = Float32Array<ArrayBuffer>;
 export interface StemSet {
   sampleRate: number;
   length: number;
-  vocals: [Float32Array, Float32Array];
-  drums: Float32Array;
-  bass: Float32Array;
-  inst: [Float32Array, Float32Array];
+  vocals: [F32, F32];
+  drums: F32;
+  bass: F32;
+  inst: [F32, F32];
 }
 
 export interface SeparateOptions {
@@ -200,10 +201,10 @@ export const dspSeparator: StemSeparator = {
     }
 
     const out = {
-      vocals: [new Float32Array(len), new Float32Array(len)] as [Float32Array, Float32Array],
+      vocals: [new Float32Array(len), new Float32Array(len)] as [F32, F32],
       drums: new Float32Array(len),
       bass: new Float32Array(len),
-      inst: [new Float32Array(len), new Float32Array(len)] as [Float32Array, Float32Array],
+      inst: [new Float32Array(len), new Float32Array(len)] as [F32, F32],
     };
     const scratch = new Float32Array(Math.max(MEDIAN_TIME, MEDIAN_FREQ));
     const cols = new Float32Array(nb * MEDIAN_TIME);

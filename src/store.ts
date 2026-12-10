@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { analyseSamples, Deck, type DeckId, type TrackInfo } from './audio/Deck';
 import { toMono } from './audio/analysis';
 import { engine } from './audio/engine';
+import { stemTransitionLevels, type StemName } from './audio/stems';
 import { forgetTrack, loadPersisted, persistTrack, saveIndex, type TrackAnalysis } from './sources/persist';
 
 interface DeckUi {
@@ -29,6 +30,12 @@ interface AppState {
   autoDj: boolean;
   /** Hides pads and FX on small screens. */
   compact: boolean;
+  /** Separate every loaded track into stems automatically. */
+  autoStems: boolean;
+  /** AUTO crossfade also swaps stems (bass swap, vocal hand-off) when available. */
+  stemFade: boolean;
+  setAutoStems: (on: boolean) => void;
+  setStemFade: (on: boolean) => void;
   enqueue: (id: string) => void;
   dequeue: (id: string) => void;
   setAutoDj: (on: boolean) => void;
@@ -65,6 +72,11 @@ interface AppState {
 const blank: DeckUi = { loading: false, error: null, version: 0 };
 
 let fadeRaf: ReturnType<typeof setTimeout> | null = null;
+const FULL: Record<StemName, number> = { vocals: 1, drums: 1, bass: 1, inst: 1 };
+/** Stem automation back to neutral on both decks (end or cancel of a stem transition). */
+function resetStemLevels() {
+  for (const id of ['A', 'B'] as DeckId[]) engine.deck(id).setStemLevels(FULL, 0.05);
+}
 let queueRunning = false;
 const markerSig: Partial<Record<DeckId, string>> = {};
 const sigOf = (d: Deck) => `${d.track?.id}|${d.cuePoint.toFixed(3)}|${d.hotCues.join(',')}`;
@@ -108,6 +120,10 @@ export const useApp = create<AppState>((set, get) => {
     }
   };
 
+  Deck.onStemsChange = (d) => {
+    set((s) => ({ decks: { ...s.decks, [d.id]: { ...s.decks[d.id], version: s.decks[d.id].version + 1 } } }));
+  };
+
   Deck.onFirstPlay = (d) => {
     const t = d.track;
     if (!t) return;
@@ -120,6 +136,13 @@ export const useApp = create<AppState>((set, get) => {
     queue: [],
     autoDj: false,
     compact: false,
+    autoStems: false,
+    stemFade: true,
+    setAutoStems: (on) => {
+      set({ autoStems: on });
+      if (on) for (const id of ['A', 'B'] as DeckId[]) void engine.deck(id).enableStems();
+    },
+    setStemFade: (on) => set({ stemFade: on }),
     enqueue: (id) => set((s) => (s.queue.includes(id) ? s : { queue: [...s.queue, id] })),
     dequeue: (id) => set((s) => ({ queue: s.queue.filter((q) => q !== id) })),
     setAutoDj: (on) => set({ autoDj: on }),
@@ -197,6 +220,7 @@ export const useApp = create<AppState>((set, get) => {
           set((s) => ({ played: { ...s.played, [track.id]: true } }));
         }
         patch({ loading: false });
+        if (get().autoStems && deck.track?.id === track.id) void deck.enableStems();
       } catch (e) {
         patch({ loading: false, error: e instanceof Error ? e.message : String(e) });
       }
@@ -213,6 +237,7 @@ export const useApp = create<AppState>((set, get) => {
       if (fadeRaf) {
         clearTimeout(fadeRaf);
         fadeRaf = null;
+        resetStemLevels();
         set({ autoFade: false });
         return;
       }
@@ -222,6 +247,9 @@ export const useApp = create<AppState>((set, get) => {
       const leaving = engine.deck(to > 0 ? 'A' : 'B');
       const bpm = leaving.isPlaying && leaving.currentBpm > 0 ? leaving.currentBpm : 0;
       const ms = bpm ? (16 * 60000) / bpm : 8000;
+      const incoming = engine.deck(to > 0 ? 'B' : 'A');
+      // Stem transition: only with stems ready on at least one side.
+      const stemMix = get().stemFade && (leaving.stemsReady || incoming.stemsReady);
       const t0 = Date.now();
       set({ autoFade: true });
       const step = () => {
@@ -229,9 +257,16 @@ export const useApp = create<AppState>((set, get) => {
         // Ease in-out so the start and end of the blend are gentle.
         const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
         get().setCrossfader(from + (to - from) * e);
+        if (stemMix) {
+          const lv = stemTransitionLevels(k);
+          // On top of the crossfader: bass swap at half-way, vocals never overlap.
+          if (leaving.stemsReady) leaving.setStemLevels(lv.out);
+          if (incoming.stemsReady) incoming.setStemLevels(lv.in);
+        }
         if (k < 1) fadeRaf = setTimeout(step, 33);
         else {
           fadeRaf = null;
+          resetStemLevels();
           set({ autoFade: false });
         }
       };

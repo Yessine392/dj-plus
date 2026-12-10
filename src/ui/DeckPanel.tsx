@@ -13,6 +13,7 @@ import { colors, deckColor, harmonyColors } from './theme';
 import { KeyBadge } from './KeyBadge';
 import { harmony, HARMONY_LABEL } from '../audio/key';
 import { useFrame } from './useFrame';
+import { StemsRow, STEMS_HINT } from './StemsRow';
 
 const TEMPO_RANGES = [0.08, 0.16, 0.5];
 const ECHO_BEATS = [0.125, 0.25, 0.5, 0.75, 1];
@@ -189,6 +190,7 @@ export function DeckPanel({ id }: { id: DeckId }) {
           </View>
         </View>
       </View>
+      {!ui.loading && <StemsRow deck={deck} color={color} />}
       {!compact && <PadSection deck={deck} color={color} act={act} />}
       {!compact && (<>
       <View style={styles.fx}>
@@ -222,6 +224,7 @@ export function DeckPanel({ id }: { id: DeckId }) {
         Pads : HOT CUE (appui long pour effacer) · BOUCLE · ROLL (maintenir : boucle puis retour là où le morceau en serait) · SAUT en temps ·
         Q : quantize · ÷2 ×2 TAP : corriger le BPM · ◀︎ ▶︎ (maintenir) : caler à l'oreille · TEMPS FX : durée de l'écho et du TRANS
       </Text>
+      <Text style={styles.hint}>{STEMS_HINT}</Text>
       </>)}
     </LiveFrame>
   );

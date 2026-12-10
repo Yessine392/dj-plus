@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import { create } from 'zustand';
 import { EQ_MAX_DB, EQ_MIN_DB, type DeckId } from '../audio/Deck';
 import { engine } from '../audio/engine';
+import type { StemName } from '../audio/stems';
 import { useApp } from '../store';
 import { assign, midiKey, MIDI_ACTIONS, parseMidi, type MidiMap, type ParsedMidi } from './mapping';
 
@@ -122,6 +123,8 @@ function runButton(action: string) {
   else if (what === 'loop4') deck.toggleLoop(4);
   else if (what === 'brake') deck.brake();
   else if (what.startsWith('hotcue')) deck.hotCue(Number(what.slice(6)) - 1);
+  else if (what === 'stems') void deck.enableStems();
+  else if (what.startsWith('mute-') && deck.stemsReady) deck.toggleStemMute(what.slice(5) as StemName);
   app.touch(id);
 }
 

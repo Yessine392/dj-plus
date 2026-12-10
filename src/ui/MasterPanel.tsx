@@ -16,6 +16,8 @@ export function CrossfaderBar() {
   const setCrossfader = useApp((s) => s.setCrossfader);
   const autoFade = useApp((s) => s.autoFade);
   const startAutoFade = useApp((s) => s.startAutoFade);
+  const stemFade = useApp((s) => s.stemFade);
+  const setStemFade = useApp((s) => s.setStemFade);
   return (
     <View style={styles.xfade}>
       <Text style={[styles.label, { color: colors.deckA }]}>A</Text>
@@ -34,6 +36,10 @@ export function CrossfaderBar() {
       <Text style={[styles.label, { color: colors.deckB }]}>B</Text>
       <Pressable style={[styles.auto, autoFade && { backgroundColor: colors.cue }]} onPress={startAutoFade}>
         <Text style={[styles.autoText, autoFade && { color: '#000' }]}>AUTO{'\n'}⇄</Text>
+      </Pressable>
+      {/* AUTO also swaps stems (bass swap, vocal hand-off) on decks whose stems are ready. */}
+      <Pressable style={[styles.auto, { borderColor: stemFade ? colors.text : colors.panelHi }]} onPress={() => setStemFade(!stemFade)}>
+        <Text style={[styles.autoText, { color: stemFade ? colors.text : colors.dim }]}>{stemFade ? 'STEMS\n✓' : 'STEMS\n—'}</Text>
       </Pressable>
     </View>
   );
