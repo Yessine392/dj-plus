@@ -76,6 +76,7 @@ Le moteur audio (`react-native-audio-api`) est un module natif : l'app ne tourne
 - **FLANGER** (balayage sur 2 mesures) et **TRANS** (coupures calées sur le temps) ; **TEMPS FX** règle la durée de l'écho et du TRANS (1/8 à 1 temps)
 - **AUTO DJ** : enchaîne tout seul. Il prend d'abord la file d'attente (bouton + dans la bibliothèque), sinon le meilleur morceau pas encore joué (tonalité compatible et tempo proche), le cale sur le temps et fait la transition 16 temps avant la fin. Bouton « Autre ⏭ » pour changer le prochain morceau.
 - **Cues mémorisés** : le point de cue et les 8 hot cues sont gardés pour chaque morceau
+- **Stems** : bouton « ✂ STEMS » sur chaque deck pour séparer le morceau en **voix / batterie / basse / instruments**. Touche = couper / remettre, appui long = solo. « Toujours » sépare automatiquement chaque morceau chargé. Le bouton **STEMS ✓** à côté d'AUTO fait des **transitions par stems** : la voix sortante part dès le début, la nouvelle voix n'arrive qu'à 70 %, les basses s'échangent d'un coup à mi-chemin, la batterie entrante arrive en premier. Aussi au MIDI (séparer, couper chaque stem). Voir « Stems : comment et limites » plus bas.
 - **Mode compact** (⊟) : cache pads, effets et sampler sur les petits écrans
 - **Contrôleur MIDI** (version web, Chrome / Edge / Opera) : bouton MIDI, puis « Apprendre » et toucher le bouton ou potard du contrôleur. Lecture, cue, sync, 8 hot cues, boucle, brake, volume, tempo, EQ, filtre, écho, crossfader, master et sampler. La configuration est gardée et le contrôleur se reconnecte tout seul.
 - **Clavier (ordinateur)** : deck A `Q` lecture, `W` cue, `A` sync, `1`–`4` hot cues, `E`/`R` nudge ; deck B `P`, `O`, `L`, `7`–`0`, `U`/`I` nudge ; flèches gauche/droite pour le crossfader, flèche bas pour le centrer, flèche haut pour AUTO ; sampler `Z` `X` `C` `V` `B` `N` ; brake `S` (A) et `K` (B)
@@ -118,10 +119,23 @@ Les tests de bout en bout (`e2e/`) tournent sur la version web avec des morceaux
 
 La CI GitHub Actions (`.github/workflows/ci.yml`) lance tout cela à chaque pull request et à chaque push sur `main`. En cas d'échec des tests E2E, le rapport Playwright (captures, traces) est téléchargeable depuis la page du run.
 
+## Stems : comment et limites
+
+La séparation est faite **sur l'appareil, sans serveur ni téléchargement de modèle**, par traitement du signal (`src/audio/stems.ts`) :
+séparation harmonique / percussive par filtres médians sur le spectrogramme (la batterie), bande grave de la partie harmonique (la basse),
+extraction du centre stéréo dans le registre de la voix (la voix), et le reste (les instruments). Les quatre stems s'additionnent exactement
+au morceau d'origine : tout allumé, on entend le morceau tel quel.
+
+- **Vitesse** : environ 2 s par minute de musique sur un ordinateur récent (navigateur) ; plus lent sur téléphone, surtout dans l'appli native (moteur JavaScript Hermes). Une barre de progression s'affiche et on peut annuler ; le morceau continue de jouer pendant le calcul et passe sur les stems sans coupure.
+- **Qualité** : nettement en dessous des stems « IA » de djay / Serato / rekordbox. Les synthés ou claviers placés au centre passent en partie dans la voix, la réverb et les voix très larges en stéréo restent dans les instruments, une basse très percussive peut partir dans la batterie. C'est parfait pour couper une basse ou la batterie pendant une transition, moins pour un a cappella propre.
+- **Mémoire** : les stems occupent environ 3 fois le morceau décodé (≈ 300 Mo pour 5 min) ; limite à 15 min par morceau. Ils ne sont pas gardés : il faut recalculer après avoir rechargé le morceau.
+- **Processeur** : avec KEY LOCK sur la version web, chaque deck en stems fait tourner 3 time-stretchers au lieu d'un.
+- **Évolution prévue** : l'interface `StemSeparator` permet de brancher un vrai modèle neuronal (Demucs / HTDemucs en ONNX via WebGPU sur le web, ou `onnxruntime-react-native` dans l'appli) sans toucher au deck. Ces modèles pèsent 80 à 300 Mo et demandent un téléphone récent, d'où le choix d'une version DSP légère en premier.
+
 ## Structure
 
 ```
-src/audio/      moteur : Deck (chaîne audio), engine (mixer), analysis (BPM, waveform)
+src/audio/      moteur : Deck (chaîne audio), engine (mixer), analysis (BPM, waveform), stems (séparation)
 src/sources/    fichiers locaux, sources en ligne (registry, Audius, SoundCloud, Jamendo), imports (Spotify, Deezer, texte), correspondance
 src/ui/         composants : deck, knobs, faders, waveform
 src/screens/    mixer, bibliothèque

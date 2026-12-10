@@ -5,17 +5,20 @@ import type {
   AudioContext,
   AudioNode,
   BiquadFilterNode,
+  ChannelSplitterNode,
   ConvolverNode,
   DelayNode,
   GainNode,
   OscillatorNode,
 } from 'react-native-audio-api';
+import { Platform } from 'react-native';
 import { detectBpm, toMono, type Bands } from './analysis';
 import { analyseInBackground } from './analysisClient';
 import { filterFrequencies } from './dsp';
 import { detectKey, rateToSemitones, transpose } from './key';
 import type { TrackAnalysis } from '../sources/persist';
-import { BufferVoice, STRETCH_LOOKAHEAD, WebStretchVoice, type Voice } from './voices';
+import { BufferVoice, LayeredVoice, STRETCH_LOOKAHEAD, WebStretchVoice, type Layer, type Voice } from './voices';
+import { getStemSeparator, MAX_STEM_SECONDS, STEM_NAMES, stemGains, StemsCancelled, type StemName } from './stems';
 
 export type DeckId = 'A' | 'B';
 
@@ -47,6 +50,10 @@ export const EQ_MAX_DB = 6;
  * Playback goes through a Voice (see voices.ts): plain buffer source when the pitch is
  * untouched (bit-perfect), time-stretched when key lock is on and the tempo moved.
  * Every start, stop and jump is faded over a few ms so nothing clicks.
+ *
+ * With stems on, the original buffer is replaced by three stem buffers played in sync
+ * (instruments L/R, drums+bass packed in one stereo buffer, vocals L/R) by a LayeredVoice,
+ * each through its own gain into the trim. All stems at 1 add up to the original track.
  */
 export class Deck {
   readonly id: DeckId;
@@ -54,6 +61,21 @@ export class Deck {
   private voice: Voice | null = null;
   /** Web: persistent key-lock voice holding the loaded track (instant hot cues). */
   private stretch: WebStretchVoice | null = null;
+  /** What gets played: the original buffer, or the three stem buffers. */
+  private layers: Layer[] = [];
+  private stemGain: Record<StemName, GainNode>;
+  private stemSplit: ChannelSplitterNode;
+  private stemJob: { cancelled: boolean } | null = null;
+  /** off: original track; computing: separation running; ready: stems playing. */
+  stems: 'off' | 'computing' | 'ready' = 'off';
+  stemsProgress = 0;
+  stemsError: string | null = null;
+  stemMuted: Record<StemName, boolean> = { vocals: false, drums: false, bass: false, inst: false };
+  stemSolo: StemName | null = null;
+  /** Automation level per stem (stem transitions), 0..1. */
+  stemLevel: Record<StemName, number> = { vocals: 1, drums: 1, bass: 1, inst: 1 };
+  /** Called when the stem state or progress changes (UI refresh). */
+  static onStemsChange: ((deck: Deck) => void) | null = null;
   private trim: GainNode;
   private eq: Record<EqBand, BiquadFilterNode>;
   private fader: GainNode;
@@ -249,6 +271,19 @@ export class Deck {
     this.meter = ctx.createAnalyser();
     this.meter.fftSize = 1024;
 
+    // Stem routing (idle until stems are computed): drums+bass arrive packed as the
+    // two channels of one buffer, split apart, each mono stem is up-mixed into the trim.
+    this.stemGain = {
+      vocals: ctx.createGain(),
+      drums: ctx.createGain(),
+      bass: ctx.createGain(),
+      inst: ctx.createGain(),
+    };
+    this.stemSplit = ctx.createChannelSplitter(2);
+    this.stemSplit.connect(this.stemGain.drums, 0);
+    this.stemSplit.connect(this.stemGain.bass, 1);
+    for (const n of STEM_NAMES) this.stemGain[n].connect(this.trim);
+
     this.trim.connect(low);
     low.connect(mid);
     mid.connect(high);
@@ -285,7 +320,7 @@ export class Deck {
     this.stretchRequested = true;
     void WebStretchVoice.create(this.ctx, this.trim).then((v) => {
       this.stretch = v;
-      if (v && this.buffer) void v.setBuffer(this.buffer).catch(() => undefined);
+      if (v && this.buffer && this.layers.length <= 1) void v.setBuffer(this.buffer).catch(() => undefined);
     });
   }
 
@@ -311,7 +346,13 @@ export class Deck {
       return Math.max(0, Math.min(this.duration, b.p0 + b.dir * b.r0 * (dt - (dt * dt) / (2 * b.T))));
     }
     if (!this.playing) return this.anchorPos;
-    let pos = this.anchorPos + (this.ctx.currentTime - this.startedAt) * this.rate * this.bend;
+    return this.posAt(this.ctx.currentTime);
+  }
+
+  /** Where the playhead is (or will be) at context time t while playing. */
+  private posAt(t: number): number {
+    // Stem sources start a few ms in the future (startedAt > now): hold until then.
+    let pos = this.anchorPos + Math.max(0, t - this.startedAt) * this.rate * this.bend;
     const l = this.loop;
     if (l && this.anchorPos < l.end + 0.01 && pos >= l.end) {
       pos = l.start + ((pos - l.start) % (l.end - l.start));
@@ -353,6 +394,11 @@ export class Deck {
 
   private makeVoice(): Voice {
     const buffer = this.buffer!;
+    // Stems: three buffers in lockstep (key lock per layer, not the persistent worklet).
+    if (this.layers.length > 1) {
+      const pc = this.wantsStretch();
+      return new LayeredVoice(this.ctx, this.layers, pc, this.stemLookahead(pc));
+    }
     if (this.wantsStretch()) {
       this.ensureStretch();
       if (this.stretch?.hasBuffer(buffer)) return this.stretch;
@@ -377,7 +423,8 @@ export class Deck {
       return;
     }
     old?.stop();
-    const lead = continuous && next instanceof WebStretchVoice ? STRETCH_LOOKAHEAD * r : 0;
+    const ahead = next instanceof WebStretchVoice ? STRETCH_LOOKAHEAD : next instanceof LayeredVoice ? next.lookahead : 0;
+    const lead = continuous ? ahead * r : 0;
     this.attachVoice(next, Math.min(this.duration, pos + lead));
   }
 
@@ -416,6 +463,7 @@ export class Deck {
     this.cancelBrake();
     if (this.playing) this.anchorPos = this.position;
     this.stopSource();
+    this.resetStems();
     this.playing = false;
     const buffer = await this.ctx.decodeAudioData(
       track.uri,
@@ -441,6 +489,7 @@ export class Deck {
     this.detail = f.detail;
 
     this.buffer = buffer;
+    this.layers = [{ buffer, input: this.trim }];
     this.track = track;
     this.bpm = a.bpm;
     this.firstBeat = a.firstBeat;
@@ -470,6 +519,16 @@ export class Deck {
     this.playing = true;
     this.attachVoice(this.makeVoice(), this.anchorPos);
     if (this.transAmount > 0.01) this.restartGate();
+  }
+
+  /**
+   * How far ahead stem layers are scheduled so they start on the same sample. Plain web
+   * sources started in the same task are sample-locked already; the web key-lock node is
+   * built asynchronously and needs real headroom; native gets a couple of render quanta.
+   */
+  private stemLookahead(pitchCorrection: boolean) {
+    if (Platform.OS !== 'web') return 0.02;
+    return pitchCorrection ? 0.06 : 0;
   }
 
   pause() {
@@ -529,7 +588,7 @@ export class Deck {
   setRate(rate: number) {
     // Re-anchor so the position stays continuous across the rate change.
     this.anchorPos = this.position;
-    this.startedAt = this.ctx.currentTime;
+    this.startedAt = Math.max(this.ctx.currentTime, this.startedAt);
     if (!Number.isFinite(rate) || rate <= 0) return;
     this.rate = rate;
     this.voice?.setRate(rate * this.bend);
@@ -543,7 +602,7 @@ export class Deck {
    */
   nudge(dir: -1 | 0 | 1) {
     this.anchorPos = this.position;
-    this.startedAt = this.ctx.currentTime;
+    this.startedAt = Math.max(this.ctx.currentTime, this.startedAt);
     this.bend = 1 + dir * 0.04;
     this.voice?.setRate(this.rate * this.bend);
   }
@@ -788,7 +847,7 @@ export class Deck {
     const beats = Math.max(1 / 8, Math.min(64, l.beats * factor));
     const end = Math.min(this.duration, l.start + beats * (60 / this.bpm));
     this.anchorPos = this.position;
-    this.startedAt = this.ctx.currentTime;
+    this.startedAt = Math.max(this.ctx.currentTime, this.startedAt);
     this.loop = { start: l.start, end, beats };
     if (this.voice) {
       if (this.anchorPos >= end) {
@@ -810,11 +869,7 @@ export class Deck {
     this.stopSource();
     this.exitLoopSilently();
     // Key lock would keep the pitch: a brake needs a plain (vinyl-like) source.
-    const v = new BufferVoice(this.ctx, this.buffer, this.trim, false);
-    const t0 = v.start(p0, r0, null, 0);
-    v.node.playbackRate.setValueAtTime(r0, t0);
-    v.node.playbackRate.linearRampToValueAtTime(0.001, t0 + seconds);
-    this.voice = v;
+    const t0 = this.startRamped(this.layers, p0, r0, seconds);
     this.braking = true;
     this.brakeState = { t0, p0, r0, T: seconds, dir: 1 };
     this.brakeTimer = setTimeout(() => this.finishBrake(), seconds * 1000);
@@ -833,23 +888,34 @@ export class Deck {
     const sr = this.buffer.sampleRate;
     const len = Math.floor(back * sr);
     const end = Math.floor(p0 * sr);
-    const rev = this.ctx.createBuffer(this.buffer.numberOfChannels, len, sr);
-    for (let c = 0; c < this.buffer.numberOfChannels; c++) {
-      const src = this.buffer.getChannelData(c);
-      const out = new Float32Array(len);
-      for (let i = 0; i < len; i++) out[i] = src[end - 1 - i] ?? 0;
-      rev.copyToChannel(out, c);
-    }
+    const reversed = this.layers.map(({ buffer, input }) => {
+      const rev = this.ctx.createBuffer(buffer.numberOfChannels, len, sr);
+      for (let c = 0; c < buffer.numberOfChannels; c++) {
+        const src = buffer.getChannelData(c);
+        const out = new Float32Array(len);
+        for (let i = 0; i < len; i++) out[i] = src[end - 1 - i] ?? 0;
+        rev.copyToChannel(out, c);
+      }
+      return { buffer: rev, input };
+    });
     this.stopSource();
     this.exitLoopSilently();
-    const v = new BufferVoice(this.ctx, rev, this.trim, false);
-    const t0 = v.start(0, r0, null, 0);
-    v.node.playbackRate.setValueAtTime(r0, t0);
-    v.node.playbackRate.linearRampToValueAtTime(0.001, t0 + seconds);
-    this.voice = v;
+    const t0 = this.startRamped(reversed, 0, r0, seconds);
     this.braking = true;
     this.brakeState = { t0, p0, r0, T: seconds, dir: -1 };
     this.brakeTimer = setTimeout(() => this.finishBrake(), seconds * 1000);
+  }
+
+  /** Plain (no key lock) layers whose rate winds down from r0 to 0 (brake, spinback). Returns the start time. */
+  private startRamped(layers: Layer[], offset: number, r0: number, seconds: number): number {
+    const v = new LayeredVoice(this.ctx, layers, false, 0);
+    const t0 = v.start(offset, r0, null, 0);
+    for (const n of v.nodes) {
+      n.playbackRate.setValueAtTime(r0, t0);
+      n.playbackRate.linearRampToValueAtTime(0.001, t0 + seconds);
+    }
+    this.voice = v;
+    return t0;
   }
 
   /**
@@ -865,7 +931,7 @@ export class Deck {
     const start = Math.max(0, this.firstBeat + Math.floor((pos - this.firstBeat) / len + 1e-4) * len);
     const end = Math.min(this.duration, start + len);
     this.anchorPos = pos;
-    this.startedAt = this.ctx.currentTime;
+    this.startedAt = Math.max(this.ctx.currentTime, this.startedAt);
     this.loop = { start, end, beats };
     this.rolling = beats;
     this.voice?.setLoop(this.loop);
@@ -938,7 +1004,7 @@ export class Deck {
     if (this.voice) {
       // Re-anchor at the current (possibly wrapped) position before changing the loop.
       this.anchorPos = this.position;
-      this.startedAt = this.ctx.currentTime;
+      this.startedAt = Math.max(this.ctx.currentTime, this.startedAt);
       if (this.anchorPos >= end) {
         this.seek(this.loop.start, true);
         return;
@@ -950,7 +1016,7 @@ export class Deck {
   exitLoop() {
     if (!this.loop) return;
     this.anchorPos = this.position;
-    this.startedAt = this.ctx.currentTime;
+    this.startedAt = Math.max(this.ctx.currentTime, this.startedAt);
     this.loop = null;
     this.voice?.setLoop(null);
   }
@@ -1022,6 +1088,129 @@ export class Deck {
       this.voice.onEnded = null;
       this.voice.stop();
       this.voice = null;
+    }
+  }
+
+  // ---- Stems ----
+
+  /**
+   * Separates the loaded track into vocals / drums / bass / instruments, then
+   * switches playback to the stems without a gap (same position, same tempo).
+   */
+  async enableStems(): Promise<void> {
+    const buffer = this.buffer;
+    if (!buffer || this.stems !== 'off') return;
+    if (buffer.duration > MAX_STEM_SECONDS) {
+      this.stemsError = `Morceau trop long pour les stems (max ${MAX_STEM_SECONDS / 60} min)`;
+      Deck.onStemsChange?.(this);
+      return;
+    }
+    const token = this.loadToken;
+    const job = { cancelled: false };
+    this.stemJob = job;
+    this.stems = 'computing';
+    this.stemsProgress = 0;
+    this.stemsError = null;
+    Deck.onStemsChange?.(this);
+    let lastReport = 0;
+    try {
+      const ch: Float32Array[] = [];
+      for (let c = 0; c < Math.min(2, buffer.numberOfChannels); c++) ch.push(buffer.getChannelData(c));
+      const st = await getStemSeparator().separate(ch, buffer.sampleRate, {
+        signal: job,
+        onProgress: (p) => {
+          this.stemsProgress = p;
+          if (p - lastReport >= 0.02) {
+            lastReport = p;
+            Deck.onStemsChange?.(this);
+          }
+        },
+      });
+      if (job.cancelled || token !== this.loadToken) throw new StemsCancelled();
+      const pair = (a: Float32Array<ArrayBuffer>, b: Float32Array<ArrayBuffer>) => {
+        const out = this.ctx.createBuffer(2, st.length, st.sampleRate);
+        out.copyToChannel(a, 0);
+        out.copyToChannel(b, 1);
+        return out;
+      };
+      const inst = pair(st.inst[0], st.inst[1]);
+      const layers = [
+        { buffer: inst, input: this.stemGain.inst as AudioNode },
+        { buffer: pair(st.drums, st.bass), input: this.stemSplit as AudioNode },
+        { buffer: pair(st.vocals[0], st.vocals[1]), input: this.stemGain.vocals as AudioNode },
+      ];
+      this.applyStemGains(0);
+      this.swapLayers(layers);
+      // The original buffer is no longer needed: the stems add up to it.
+      this.buffer = inst;
+      this.stems = 'ready';
+      this.stemsProgress = 1;
+    } catch (e) {
+      if (token === this.loadToken) {
+        this.stems = 'off';
+        this.stemsError = e instanceof StemsCancelled ? null : e instanceof Error ? e.message : String(e);
+      }
+    } finally {
+      if (this.stemJob === job) this.stemJob = null;
+      Deck.onStemsChange?.(this);
+    }
+  }
+
+  /** Stops a separation in progress. */
+  cancelStems() {
+    if (this.stemJob) this.stemJob.cancelled = true;
+  }
+
+  get stemsReady() {
+    return this.stems === 'ready';
+  }
+
+  /** Replaces what is playing with new layers (crossfaded, in phase). */
+  private swapLayers(layers: Layer[]) {
+    this.layers = layers;
+    if (!this.playing || this.brakeState || !this.voice) return;
+    this.restartVoice(true);
+  }
+
+  private resetStems() {
+    this.cancelStems();
+    this.stemJob = null;
+    this.stems = 'off';
+    this.stemsProgress = 0;
+    this.stemsError = null;
+    this.stemSolo = null;
+    this.stemMuted = { vocals: false, drums: false, bass: false, inst: false };
+    this.stemLevel = { vocals: 1, drums: 1, bass: 1, inst: 1 };
+    this.applyStemGains(0);
+  }
+
+  /** Mute / unmute one stem (leaves solo first). */
+  toggleStemMute(name: StemName) {
+    this.stemSolo = null;
+    this.stemMuted = { ...this.stemMuted, [name]: !this.stemMuted[name] };
+    this.applyStemGains();
+  }
+
+  /** Solo one stem; the same stem again leaves solo. */
+  toggleStemSolo(name: StemName) {
+    this.stemSolo = this.stemSolo === name ? null : name;
+    this.applyStemGains();
+  }
+
+  /** Automation levels (stem transitions). Missing stems keep their level. */
+  setStemLevels(levels: Partial<Record<StemName, number>>, ramp = 0.03) {
+    this.stemLevel = { ...this.stemLevel, ...levels };
+    this.applyStemGains(ramp);
+  }
+
+  /** Short ramps so muting a stem never clicks. */
+  private applyStemGains(ramp = 0.012) {
+    const g = stemGains(this.stemLevel, this.stemMuted, this.stemSolo);
+    const now = this.ctx.currentTime;
+    for (const n of STEM_NAMES) {
+      const p = this.stemGain[n].gain;
+      if (ramp <= 0) p.value = g[n];
+      else p.setTargetAtTime(g[n], now, ramp / 3);
     }
   }
 }

@@ -17,6 +17,7 @@ import { useFrame } from './useFrame';
 import { useT, type T } from '../i18n';
 import { useSettings } from '../settings';
 import { HelpZone } from './Help';
+import { StemsRow } from './StemsRow';
 
 const TEMPO_RANGES = [0.08, 0.16, 0.5];
 const ECHO_BEATS = [0.125, 0.25, 0.5, 0.75, 1];
@@ -246,6 +247,11 @@ export function DeckPanel({ id, layout = 'full', narrow = false }: { id: DeckId;
           </View>
         </HelpZone>
       </View>
+      {!ui.loading && (
+        <HelpZone id="stems">
+          <StemsRow deck={deck} color={color} />
+        </HelpZone>
+      )}
       {!compact && layout === 'tabs' && (
         <View style={styles.tabs} accessibilityRole="tablist">
           {(['pads', 'fx'] as const).map((k) => (
