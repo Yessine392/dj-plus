@@ -7,6 +7,8 @@
   },
   "exclude": [
     "**/*.test.ts",
+    "e2e",
+    "playwright.config.ts",
     "node_modules"
   ]
 }

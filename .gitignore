@@ -42,3 +42,8 @@ yarn-error.*
 
 .env
 public/react-native-audio-api/
+
+# Playwright
+/playwright-report/
+/test-results/
+/blob-report/

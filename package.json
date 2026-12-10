@@ -20,7 +20,11 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.63.0",
+    "@types/node": "^22.20.7",
     "@types/react": "~19.3.0",
+    "eslint": "^9.39.5",
+    "eslint-config-expo": "~58.0.4",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -28,10 +32,12 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "npm run setup:web-audio && expo start --web",
-    "test": "node --test src/**/*.test.ts",
-    "typecheck": "tsc --noEmit",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.tests.json && tsc --noEmit -p e2e",
     "setup:web-audio": "node node_modules/react-native-audio-api/scripts/setup-rn-audio-api-web.js public/react-native-audio-api",
-    "build:web": "npm run setup:web-audio && expo export --platform web"
+    "build:web": "npm run setup:web-audio && expo export --platform web",
+    "lint": "expo lint",
+    "test:e2e": "playwright test"
   },
   "private": true
 }

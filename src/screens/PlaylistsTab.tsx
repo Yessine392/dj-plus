@@ -44,10 +44,10 @@ export function PlaylistsTab({ onPick }: { onPick: (t: TrackInfo) => void }) {
   return (
     <View style={{ flex: 1, gap: 8 }}>
       <Text style={styles.hint}>
-        Spotify et Deezer ne donnent pas l'audio aux apps DJ. On importe tes playlists et on retrouve chaque morceau sur
+        Spotify et Deezer ne donnent pas l’audio aux apps DJ. On importe tes playlists et on retrouve chaque morceau sur
         SoundCloud pour le mixer.
       </Text>
-      {!sc.isLoggedIn() && <Text style={[styles.hint, { color: colors.cue }]}>Connecte d'abord SoundCloud (onglet SoundCloud) pour lire les morceaux.</Text>}
+      {!sc.isLoggedIn() && <Text style={[styles.hint, { color: colors.cue }]}>Connecte d’abord SoundCloud (onglet SoundCloud) pour lire les morceaux.</Text>}
 
       {sp.spotifyConfigured() ? (
         spLogged ? (
@@ -60,7 +60,7 @@ export function PlaylistsTab({ onPick }: { onPick: (t: TrackInfo) => void }) {
           </Pressable>
         )
       ) : (
-        <Text style={styles.hint}>Spotify : ajoute EXPO_PUBLIC_SPOTIFY_CLIENT_ID dans .env pour activer l'import.</Text>
+        <Text style={styles.hint}>Spotify : ajoute EXPO_PUBLIC_SPOTIFY_CLIENT_ID dans .env pour activer l’import.</Text>
       )}
 
       <View style={styles.searchRow}>
