@@ -1,7 +1,7 @@
 import type {
   AnalyserNode,
+  AudioParam,
   AudioBuffer,
-  AudioBufferSourceNode,
   AudioContext,
   AudioNode,
   BiquadFilterNode,
@@ -10,9 +10,12 @@ import type {
   GainNode,
   OscillatorNode,
 } from 'react-native-audio-api';
-import { autoGainDb, computeBands, computeWaveform, detectBpm, poolBands, toMono, type Bands } from './analysis';
+import { detectBpm, toMono, type Bands } from './analysis';
+import { analyseInBackground } from './analysisClient';
+import { filterFrequencies } from './dsp';
 import { detectKey, rateToSemitones, transpose } from './key';
 import type { TrackAnalysis } from '../sources/persist';
+import { BufferVoice, STRETCH_LOOKAHEAD, WebStretchVoice, type Voice } from './voices';
 
 export type DeckId = 'A' | 'B';
 
@@ -39,21 +42,40 @@ export const EQ_MAX_DB = 6;
 /**
  * One turntable: decoded buffer + signal chain
  *   source -> trim -> low shelf -> mid peak -> high shelf -> channel fader -> crossfader gain -> master
- * AudioBufferSourceNodes are single-use, so a new one is created on every play/seek.
+ * Playback goes through a Voice (see voices.ts): plain buffer source when the pitch is
+ * untouched (bit-perfect), time-stretched when key lock is on and the tempo moved.
+ * Every start, stop and jump is faded over a few ms so nothing clicks.
  */
 export class Deck {
   readonly id: DeckId;
   private ctx: AudioContext;
-  private source: AudioBufferSourceNode | null = null;
+  private voice: Voice | null = null;
+  /** Web: persistent key-lock voice holding the loaded track (instant hot cues). */
+  private stretch: WebStretchVoice | null = null;
   private trim: GainNode;
   private eq: Record<EqBand, BiquadFilterNode>;
   private fader: GainNode;
-  private filter: BiquadFilterNode;
+  /** DJ filter: two cascaded low-pass and two high-pass stages (24 dB/oct), always in the chain. */
+  private lp: [BiquadFilterNode, BiquadFilterNode];
+  private hp: [BiquadFilterNode, BiquadFilterNode];
   private delay: DelayNode;
+  private echoSend: GainNode;
   private echoFeedback: GainNode;
   private echoWet: GainNode;
   private reverb: ConvolverNode;
+  private reverbSend: GainNode;
   private reverbWet: GainNode;
+  /** Phaser: 4 all-pass stages swept by a tempo-locked LFO. */
+  private phaserStages: BiquadFilterNode[];
+  private phaserWet: GainNode;
+  private phaserDepth: GainNode;
+  private phaserOsc: OscillatorNode | null = null;
+  /** Sum of the dry signal and the effects, before the channel fader. */
+  private pre: GainNode;
+  /** Pre-fader feed to the headphone (cue) bus. */
+  readonly cueSend: GainNode;
+  /** Headphone pre-listen (PFL) on/off. */
+  pfl = false;
   /** Trans (beat gate): gain modulated by a square LFO locked to the beat. */
   private gate: GainNode;
   private gateDepth: GainNode;
@@ -140,27 +162,53 @@ export class Deck {
     high.type = 'highshelf';
     high.frequency.value = 4000;
     this.eq = { low, mid, high };
-    this.filter = ctx.createBiquadFilter();
-    this.filter.type = 'allpass';
-    this.filter.Q.value = 0.9;
+    this.lp = [ctx.createBiquadFilter(), ctx.createBiquadFilter()];
+    this.hp = [ctx.createBiquadFilter(), ctx.createBiquadFilter()];
+    for (const f of this.lp) {
+      f.type = 'lowpass';
+      f.frequency.value = this.filterTop;
+    }
+    for (const f of this.hp) {
+      f.type = 'highpass';
+      f.frequency.value = FILTER_BOTTOM;
+    }
+    this.applyFilterQ();
     this.fader = ctx.createGain();
     this.xfade = ctx.createGain();
+    this.pre = ctx.createGain();
+    this.cueSend = ctx.createGain();
+    this.cueSend.gain.value = 0;
 
-    // Beat-synced echo: send -> delay <-> feedback, delay -> wet.
+    // Beat-synced echo, send style: turning the knob down lets the repeats ring out
+    // ("echo out"). Repeats lose lows and highs like a tape echo, so they never get muddy.
+    this.echoSend = ctx.createGain();
+    this.echoSend.gain.value = 0;
     this.delay = ctx.createDelay(4);
+    const fbLow = ctx.createBiquadFilter();
+    fbLow.type = 'highpass';
+    fbLow.frequency.value = 220;
+    const fbHigh = ctx.createBiquadFilter();
+    fbHigh.type = 'lowpass';
+    fbHigh.frequency.value = 5500;
     this.echoFeedback = ctx.createGain();
     this.echoFeedback.gain.value = 0;
     this.echoWet = ctx.createGain();
-    this.echoWet.gain.value = 0;
-    this.delay.connect(this.echoFeedback);
+    this.echoWet.gain.value = 0.75;
+    this.echoSend.connect(this.delay);
+    this.delay.connect(fbLow);
+    fbLow.connect(fbHigh);
+    fbHigh.connect(this.echoFeedback);
     this.echoFeedback.connect(this.delay);
     this.delay.connect(this.echoWet);
 
-    // Reverb: convolution with a generated decaying-noise impulse.
+    // Reverb: convolution with a generated decaying-noise impulse, send style too.
+    this.reverbSend = ctx.createGain();
+    this.reverbSend.gain.value = 0;
     this.reverb = ctx.createConvolver();
     this.reverb.buffer = makeImpulse(ctx, 2.6);
     this.reverbWet = ctx.createGain();
-    this.reverbWet.gain.value = 0;
+    this.reverbWet.gain.value = 0.9;
+    this.reverbSend.connect(this.reverb);
     this.reverb.connect(this.reverbWet);
 
     this.gate = ctx.createGain();
@@ -181,28 +229,71 @@ export class Deck {
     this.flangerFb.connect(this.flangerDelay);
     this.flangerDelay.connect(this.flangerWet);
 
+    this.phaserStages = [0, 1, 2, 3].map(() => {
+      const f = ctx.createBiquadFilter();
+      f.type = 'allpass';
+      f.frequency.value = 800;
+      f.Q.value = 0.6;
+      return f;
+    });
+    this.phaserDepth = ctx.createGain();
+    this.phaserDepth.gain.value = 650;
+    for (const f of this.phaserStages) this.phaserDepth.connect(f.frequency);
+    for (let i = 1; i < 4; i++) this.phaserStages[i - 1].connect(this.phaserStages[i]);
+    this.phaserWet = ctx.createGain();
+    this.phaserWet.gain.value = 0;
+    this.phaserStages[3].connect(this.phaserWet);
+
     this.meter = ctx.createAnalyser();
     this.meter.fftSize = 1024;
 
     this.trim.connect(low);
     low.connect(mid);
     mid.connect(high);
-    high.connect(this.filter);
-    this.filter.connect(this.gate);
-    this.gate.connect(this.fader);
-    this.gate.connect(this.delay);
-    this.gate.connect(this.reverb);
+    high.connect(this.hp[0]);
+    this.hp[0].connect(this.hp[1]);
+    this.hp[1].connect(this.lp[0]);
+    this.lp[0].connect(this.lp[1]);
+    this.lp[1].connect(this.gate);
+    this.gate.connect(this.pre);
+    this.gate.connect(this.echoSend);
+    this.gate.connect(this.reverbSend);
     this.gate.connect(this.flangerDelay);
-    this.flangerWet.connect(this.fader);
-    this.echoWet.connect(this.fader);
-    this.reverbWet.connect(this.fader);
+    this.gate.connect(this.phaserStages[0]);
+    this.flangerWet.connect(this.pre);
+    this.echoWet.connect(this.pre);
+    this.reverbWet.connect(this.pre);
+    this.phaserWet.connect(this.pre);
+    this.pre.connect(this.fader);
+    this.pre.connect(this.cueSend);
     // The analyser sits in series (fader -> meter -> crossfader gain) so the browser keeps pulling it.
     this.fader.connect(this.meter);
     this.meter.connect(this.xfade);
     this.xfade.connect(output);
   }
 
+  private stretchRequested = false;
+
+  /**
+   * Web: creates the persistent key-lock worklet the first time it is needed (it costs
+   * CPU while it exists, so decks that never leave the original tempo never pay for it).
+   */
+  private ensureStretch() {
+    if (this.stretchRequested) return;
+    this.stretchRequested = true;
+    void WebStretchVoice.create(this.ctx, this.trim).then((v) => {
+      this.stretch = v;
+      if (v && this.buffer) void v.setBuffer(this.buffer).catch(() => undefined);
+    });
+  }
+
   get isPlaying() {
+    // Persistent voices never "end": stop at the end of the track ourselves.
+    if (this.playing && !this.loop && !this.brakeState && this.buffer && this.position >= this.duration - 0.01) {
+      this.anchorPos = this.duration;
+      this.playing = false;
+      this.stopSource();
+    }
     return this.playing;
   }
 
@@ -223,7 +314,7 @@ export class Deck {
     if (l && this.anchorPos < l.end + 0.01 && pos >= l.end) {
       pos = l.start + ((pos - l.start) % (l.end - l.start));
     }
-    return Math.min(pos, this.duration);
+    return Math.max(0, Math.min(pos, this.duration));
   }
 
   /** Effective tempo after the pitch fader. */
@@ -234,7 +325,71 @@ export class Deck {
   /** Key as heard: without key lock, changing the tempo also transposes. */
   get currentKey(): string | null {
     if (!this.key) return null;
-    return this.keyLock ? this.key : transpose(this.key, rateToSemitones(this.rate));
+    const shifted = this.keyShift ? transpose(this.key, this.keyShift) : this.key;
+    return this.keyLock ? shifted : transpose(shifted, rateToSemitones(this.rate));
+  }
+
+  /** Key shift in semitones on top of key lock (harmonic mixing), -6..+6. */
+  keyShift = 0;
+
+  setKeyShift(semitones: number) {
+    this.keyShift = Math.max(-6, Math.min(6, Math.round(semitones)));
+    this.refreshVoice();
+    this.voice?.setSemitones(this.keyShift);
+  }
+
+  /** Which voice the current settings call for. */
+  private wantsStretch() {
+    return this.keyShift !== 0 || (this.keyLock && Math.abs(this.rate - 1) > 1e-4);
+  }
+
+  /** Rebuilds the voice when key lock / tempo / key shift need the other kind (crossfaded). */
+  private refreshVoice() {
+    if (!this.playing || !this.voice || this.brakeState) return;
+    if ((this.voice.kind === 'stretch') !== this.wantsStretch()) this.restartVoice(true);
+  }
+
+  private makeVoice(): Voice {
+    const buffer = this.buffer!;
+    if (this.wantsStretch()) {
+      this.ensureStretch();
+      if (this.stretch?.hasBuffer(buffer)) return this.stretch;
+      return new BufferVoice(this.ctx, buffer, this.trim, true);
+    }
+    return new BufferVoice(this.ctx, buffer, this.trim, false);
+  }
+
+  /**
+   * (Re)starts playback at `pos` (default: where the deck is now). `continuous` keeps the
+   * timeline running: the voice starts where the track will be when it is actually heard,
+   * so quantized jumps, sync and voice swaps stay in phase.
+   */
+  private restartVoice(continuous: boolean, pos = this.position) {
+    const old = this.voice;
+    const next = this.makeVoice();
+    const r = this.rate * this.bend;
+    if (old === next && next.seek) {
+      const lead = continuous ? STRETCH_LOOKAHEAD * r : 0;
+      this.anchorPos = pos + lead;
+      this.startedAt = next.seek(this.anchorPos);
+      return;
+    }
+    old?.stop();
+    const lead = continuous && next instanceof WebStretchVoice ? STRETCH_LOOKAHEAD * r : 0;
+    this.attachVoice(next, Math.min(this.duration, pos + lead));
+  }
+
+  private attachVoice(v: Voice, pos: number) {
+    v.onEnded = () => {
+      if (this.voice === v && this.playing && this.position >= this.duration - 0.05) {
+        this.playing = false;
+        this.anchorPos = this.duration;
+        this.voice = null;
+      }
+    };
+    this.voice = v;
+    this.anchorPos = pos;
+    this.startedAt = v.start(pos, this.rate * this.bend, this.loop, this.keyShift);
   }
 
   /** Seconds left before the end of the track. */
@@ -270,15 +425,18 @@ export class Deck {
     this.anchorPos = 0;
     this.loop = null;
     this.hotCues = Array(HOT_CUES).fill(null);
+    // Hand the track to the key-lock worklet now, so the first hot cue is instant.
+    if (this.stretch) await this.stretch.setBuffer(buffer).catch(() => undefined);
+    if (token !== this.loadToken) return;
+    // The previous track is gone from the worklet: nothing must play until the new one is ready.
+    this.buffer = null;
 
-    const channels: Float32Array[] = [];
-    for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
-    const mono = toMono(channels);
-    this.waveform = computeWaveform(mono, 800);
-    this.detail = computeWaveform(mono, Math.max(1, Math.round(buffer.duration * DETAIL_RATE)));
-    const bands = computeBands(mono, buffer.sampleRate, DETAIL_RATE);
-    const gain = autoGainDb(mono, buffer.sampleRate);
-    const a = cached ?? analyseSamples(mono, buffer.sampleRate);
+    // Waveforms, loudness and (if not cached) tempo/key are computed off the UI thread.
+    const f = await featuresOf(buffer, DETAIL_RATE, !cached);
+    if (token !== this.loadToken) return;
+    const a: TrackAnalysis = cached ?? { ...f.beat!, duration: buffer.duration };
+    this.waveform = f.waveform;
+    this.detail = f.detail;
 
     this.buffer = buffer;
     this.track = track;
@@ -287,9 +445,9 @@ export class Deck {
     this.key = a.key;
     this.taps = [];
     this.startedOnce = false;
-    this.bands = bands;
-    this.overviewBands = poolBands(bands, 800);
-    this.autoGainDb = gain;
+    this.bands = f.bands;
+    this.overviewBands = f.overviewBands;
+    this.autoGainDb = f.autoGainDb;
     this.applyGain();
     const firstBeat = a.firstBeat;
     // Markers saved from a previous set come back with the track.
@@ -306,27 +464,9 @@ export class Deck {
       this.startedOnce = true;
       Deck.onFirstPlay?.(this);
     }
-    if (this.anchorPos >= this.duration) this.anchorPos = 0;
-    const src = this.ctx.createBufferSource({ pitchCorrection: this.keyLock });
-    src.buffer = this.buffer;
-    src.playbackRate.value = this.rate * this.bend;
-    if (this.loop) {
-      src.loop = true;
-      src.loopStart = this.loop.start;
-      src.loopEnd = this.loop.end;
-    }
-    src.connect(this.trim);
-    src.onended = () => {
-      if (this.source === src && this.playing && this.position >= this.duration - 0.05) {
-        this.playing = false;
-        this.anchorPos = this.duration;
-        this.source = null;
-      }
-    };
-    src.start(0, this.anchorPos);
-    this.source = src;
-    this.startedAt = this.ctx.currentTime;
+    if (this.anchorPos >= this.duration - 0.01) this.anchorPos = 0;
     this.playing = true;
+    this.attachVoice(this.makeVoice(), this.anchorPos);
     if (this.transAmount > 0.01) this.restartGate();
   }
 
@@ -346,12 +486,19 @@ export class Deck {
     else this.play();
   }
 
-  seek(seconds: number) {
+  /**
+   * Moves the playhead. While playing the jump is crossfaded (or done in place by the
+   * key-lock worklet). `continuous`: the target is "where the music should be now"
+   * (sync, quantized jumps, slip) rather than a fixed point like a cue.
+   */
+  seek(seconds: number, continuous = false) {
     if (this.brakeState) this.finishBrake();
-    const wasPlaying = this.playing;
-    if (wasPlaying) this.pause();
-    this.anchorPos = Math.max(0, Math.min(seconds, this.duration));
-    if (wasPlaying) this.play();
+    const pos = Math.max(0, Math.min(seconds, this.duration));
+    if (!this.playing || !this.buffer) {
+      this.anchorPos = pos;
+      return;
+    }
+    this.restartVoice(continuous, pos);
   }
 
   /**
@@ -381,8 +528,10 @@ export class Deck {
     // Re-anchor so the position stays continuous across the rate change.
     this.anchorPos = this.position;
     this.startedAt = this.ctx.currentTime;
+    if (!Number.isFinite(rate) || rate <= 0) return;
     this.rate = rate;
-    if (this.source) this.source.playbackRate.value = rate * this.bend;
+    this.voice?.setRate(rate * this.bend);
+    this.refreshVoice();
     this.updateEchoTime();
   }
 
@@ -394,7 +543,7 @@ export class Deck {
     this.anchorPos = this.position;
     this.startedAt = this.ctx.currentTime;
     this.bend = 1 + dir * 0.04;
-    if (this.source) this.source.playbackRate.value = this.rate * this.bend;
+    this.voice?.setRate(this.rate * this.bend);
   }
 
   /** Corrects the detected tempo (e.g. x2 / ÷2 when detection picked the wrong octave). */
@@ -429,8 +578,18 @@ export class Deck {
   /** Echo wet/feedback amount, 0..1. */
   setEcho(amount: number) {
     this.echoAmount = amount;
-    this.echoWet.gain.value = amount * 0.7;
-    this.echoFeedback.gain.value = amount > 0.01 ? 0.3 + amount * 0.35 : 0;
+    smooth(this.ctx, this.echoSend.gain, amount);
+    // Feedback stays up after the knob comes back down so the tail can ring out.
+    if (amount > 0.01) smooth(this.ctx, this.echoFeedback.gain, 0.42 + amount * 0.2);
+  }
+
+  /** Cuts the echo and reverb tails right away (they otherwise ring out). */
+  killTails() {
+    smooth(this.ctx, this.echoFeedback.gain, 0);
+    smooth(this.ctx, this.echoSend.gain, 0);
+    smooth(this.ctx, this.reverbSend.gain, 0);
+    this.echoAmount = 0;
+    this.reverbAmount = 0;
   }
 
   setEchoBeats(beats: number) {
@@ -441,7 +600,30 @@ export class Deck {
 
   setReverb(amount: number) {
     this.reverbAmount = amount;
-    this.reverbWet.gain.value = amount * 0.9;
+    smooth(this.ctx, this.reverbSend.gain, amount);
+  }
+
+  /** Phaser amount 0..1: sweep locked to the tempo (one sweep per bar at TEMPS FX 1/2). */
+  phaserAmount = 0;
+
+  setPhaser(amount: number) {
+    this.phaserAmount = amount;
+    if (amount > 0.01 && !this.phaserOsc) {
+      const o = this.ctx.createOscillator();
+      o.type = 'triangle';
+      o.connect(this.phaserDepth);
+      o.start(this.nextBeatTime());
+      this.phaserOsc = o;
+      this.updateEchoTime();
+    }
+    smooth(this.ctx, this.phaserWet.gain, amount * 0.7);
+  }
+
+  /** Context time of the next beat (or now when the deck is stopped / has no grid). */
+  private nextBeatTime(): number {
+    const now = this.ctx.currentTime;
+    if (!this.playing || this.bpm <= 0) return now;
+    return now + ((1 - this.beatPhase()) * (60 / this.bpm)) / (this.rate * this.bend);
   }
 
   private updateEchoTime() {
@@ -450,6 +632,7 @@ export class Deck {
     // Beat FX follow the tempo too.
     if (this.gateOsc) this.gateOsc.frequency.value = bpm / 60 / this.echoBeats;
     if (this.flangerOsc) this.flangerOsc.frequency.value = bpm / 60 / 8; // one sweep every 2 bars
+    if (this.phaserOsc) this.phaserOsc.frequency.value = bpm / 60 / (8 * this.echoBeats);
   }
 
   /** Flanger amount 0..1 (jet sweep over 2 bars). */
@@ -541,7 +724,7 @@ export class Deck {
       let diff = mPhase - myPhase;
       if (diff > 0.5) diff -= 1;
       if (diff < -0.5) diff += 1;
-      this.seek(this.position + diff * (60 / this.bpm));
+      this.seek(this.position + diff * (60 / this.bpm), true);
     }
   }
 
@@ -561,7 +744,8 @@ export class Deck {
       this.hotCues[slot] = this.playing && !this.quantize ? this.position : this.snapToBeat(this.position);
     } else {
       this.exitLoop();
-      this.seek(this.quantize && this.playing ? this.inPhase(at) : at);
+      const q = this.quantize && this.playing;
+      this.seek(q ? this.inPhase(at) : at, q);
     }
   }
 
@@ -592,7 +776,7 @@ export class Deck {
       if (wasPlaying) this.play();
       return;
     }
-    this.seek(Math.max(0, Math.min(this.duration - 0.05, this.position + d)));
+    this.seek(Math.max(0, Math.min(this.duration - 0.05, this.position + d)), true);
   }
 
   /** Halves (factor 0.5) or doubles (2) the active loop, keeping its start. */
@@ -604,12 +788,12 @@ export class Deck {
     this.anchorPos = this.position;
     this.startedAt = this.ctx.currentTime;
     this.loop = { start: l.start, end, beats };
-    if (this.source) {
+    if (this.voice) {
       if (this.anchorPos >= end) {
-        this.seek(l.start + ((this.anchorPos - l.start) % (end - l.start)));
+        this.seek(l.start + ((this.anchorPos - l.start) % (end - l.start)), true);
         return;
       }
-      this.source.loopEnd = end;
+      this.voice.setLoop(this.loop);
     }
   }
 
@@ -624,14 +808,11 @@ export class Deck {
     this.stopSource();
     this.exitLoopSilently();
     // Key lock would keep the pitch: a brake needs a plain (vinyl-like) source.
-    const src = this.ctx.createBufferSource({ pitchCorrection: false });
-    src.buffer = this.buffer;
-    src.connect(this.trim);
-    const t0 = this.ctx.currentTime;
-    src.playbackRate.setValueAtTime(r0, t0);
-    src.playbackRate.linearRampToValueAtTime(0.001, t0 + seconds);
-    src.start(0, p0);
-    this.source = src;
+    const v = new BufferVoice(this.ctx, this.buffer, this.trim, false);
+    const t0 = v.start(p0, r0, null, 0);
+    v.node.playbackRate.setValueAtTime(r0, t0);
+    v.node.playbackRate.linearRampToValueAtTime(0.001, t0 + seconds);
+    this.voice = v;
     this.braking = true;
     this.brakeState = { t0, p0, r0, T: seconds, dir: 1 };
     this.brakeTimer = setTimeout(() => this.finishBrake(), seconds * 1000);
@@ -659,14 +840,11 @@ export class Deck {
     }
     this.stopSource();
     this.exitLoopSilently();
-    const node = this.ctx.createBufferSource({ pitchCorrection: false });
-    node.buffer = rev;
-    node.connect(this.trim);
-    const t0 = this.ctx.currentTime;
-    node.playbackRate.setValueAtTime(r0, t0);
-    node.playbackRate.linearRampToValueAtTime(0.001, t0 + seconds);
-    node.start(0, 0);
-    this.source = node;
+    const v = new BufferVoice(this.ctx, rev, this.trim, false);
+    const t0 = v.start(0, r0, null, 0);
+    v.node.playbackRate.setValueAtTime(r0, t0);
+    v.node.playbackRate.linearRampToValueAtTime(0.001, t0 + seconds);
+    this.voice = v;
     this.braking = true;
     this.brakeState = { t0, p0, r0, T: seconds, dir: -1 };
     this.brakeTimer = setTimeout(() => this.finishBrake(), seconds * 1000);
@@ -688,11 +866,7 @@ export class Deck {
     this.startedAt = this.ctx.currentTime;
     this.loop = { start, end, beats };
     this.rolling = beats;
-    if (this.source) {
-      this.source.loop = true;
-      this.source.loopStart = start;
-      this.source.loopEnd = end;
-    }
+    this.voice?.setLoop(this.loop);
   }
 
   rollEnd() {
@@ -702,8 +876,8 @@ export class Deck {
     if (!sl) return;
     const target = sl.pos + (this.ctx.currentTime - sl.t) * sl.rate;
     this.loop = null;
-    if (this.source) this.source.loop = false;
-    this.seek(Math.min(this.duration - 0.01, target));
+    this.voice?.setLoop(null);
+    this.seek(Math.min(this.duration - 0.01, target), true);
   }
 
   private finishBrake() {
@@ -740,7 +914,7 @@ export class Deck {
 
   private applyGain() {
     const db = this.trimDb + (this.autoGain ? this.autoGainDb : 0);
-    this.trim.gain.value = Math.pow(10, db / 20);
+    smooth(this.ctx, this.trim.gain, Math.pow(10, db / 20));
   }
 
   clearHotCue(slot: number) {
@@ -759,17 +933,15 @@ export class Deck {
     const start = this.loop ? this.loop.start : this.firstBeat + Math.floor((pos - this.firstBeat) / beat + 0.001) * beat;
     const end = Math.min(this.duration, start + beats * beat);
     this.loop = { start: Math.max(0, start), end, beats };
-    if (this.source) {
+    if (this.voice) {
       // Re-anchor at the current (possibly wrapped) position before changing the loop.
       this.anchorPos = this.position;
       this.startedAt = this.ctx.currentTime;
       if (this.anchorPos >= end) {
-        this.seek(this.loop.start);
+        this.seek(this.loop.start, true);
         return;
       }
-      this.source.loop = true;
-      this.source.loopStart = this.loop.start;
-      this.source.loopEnd = end;
+      this.voice?.setLoop(this.loop);
     }
   }
 
@@ -778,24 +950,41 @@ export class Deck {
     this.anchorPos = this.position;
     this.startedAt = this.ctx.currentTime;
     this.loop = null;
-    if (this.source) this.source.loop = false;
+    this.voice?.setLoop(null);
   }
 
   /** One-knob DJ filter: left = low-pass, right = high-pass, centre = off. */
   setFilter(x: number) {
     this.filterAmount = x;
-    const f = this.filter;
-    if (Math.abs(x) < 0.03) {
-      f.type = 'allpass';
-      return;
-    }
-    if (x < 0) {
-      f.type = 'lowpass';
-      f.frequency.value = 20000 * Math.pow(100 / 20000, -x);
-    } else {
-      f.type = 'highpass';
-      f.frequency.value = 20 * Math.pow(8000 / 20, x);
-    }
+    const { lowpass: lpHz, highpass: hpHz } = filterFrequencies(x, this.filterTop, FILTER_BOTTOM);
+    for (const f of this.lp) smooth(this.ctx, f.frequency, lpHz);
+    for (const f of this.hp) smooth(this.ctx, f.frequency, hpHz);
+    this.applyFilterQ();
+  }
+
+  /** Filter resonance 0 (flat, Butterworth) .. 1 (squelchy). */
+  filterResonance = 0.25;
+
+  setFilterResonance(r: number) {
+    this.filterResonance = Math.max(0, Math.min(1, r));
+    this.applyFilterQ();
+  }
+
+  /** Q of each stage of the 4-pole filters (Web Audio low/high-pass Q is in dB). */
+  private applyFilterQ() {
+    // Resonance only on the side in use: an open filter must stay flat.
+    const x = this.filterAmount;
+    const q1 = 20 * Math.log10(0.541);
+    const q2 = (on: boolean) => 20 * Math.log10(1.307 * (1 + (on ? this.filterResonance * 2.2 * Math.min(1, Math.abs(x) * 6) : 0)));
+    this.lp[0].Q.value = q1;
+    this.hp[0].Q.value = q1;
+    this.lp[1].Q.value = q2(x < -0.02);
+    this.hp[1].Q.value = q2(x > 0.02);
+  }
+
+  /** Low-pass "open" frequency, just under Nyquist so it is transparent. */
+  private get filterTop() {
+    return Math.min(22000, this.ctx.sampleRate * 0.45);
   }
 
   /** Current EQ gains (dB), channel fader (0..1) and tempo-fader range, for the UI and MIDI. */
@@ -806,40 +995,64 @@ export class Deck {
   setEq(band: EqBand, db: number) {
     const v = Math.max(EQ_MIN_DB, Math.min(EQ_MAX_DB, db));
     this.eqDb = { ...this.eqDb, [band]: v };
-    this.eq[band].gain.value = v;
+    smooth(this.ctx, this.eq[band].gain, v);
   }
 
   setVolume(v: number) {
     this.volume = v;
     // Squared for a more natural fader feel.
-    this.fader.gain.value = v * v;
+    smooth(this.ctx, this.fader.gain, v * v);
+  }
+
+  /** Headphone pre-listen (pre-fader). */
+  setPfl(on: boolean) {
+    this.pfl = on;
+    smooth(this.ctx, this.cueSend.gain, on ? 1 : 0);
   }
 
   setKeyLock(on: boolean) {
     this.keyLock = on;
-    if (this.playing) {
-      // pitchCorrection is fixed at creation, so rebuild the source.
-      this.pause();
-      this.play();
-    }
+    this.refreshVoice();
   }
 
   private stopSource() {
-    if (this.source) {
-      this.source.onended = null;
-      try {
-        this.source.stop();
-      } catch {
-        // already stopped
-      }
-      this.source.disconnect();
-      this.source = null;
+    if (this.voice) {
+      this.voice.onEnded = null;
+      this.voice.stop();
+      this.voice = null;
     }
   }
 }
 
 export const DETAIL_RATE = 100;
+/** High-pass "open" frequency. */
+const FILTER_BOTTOM = 10;
+
+/** Zipper-free parameter change: glides to the value in ~10 ms. */
+export function smooth(ctx: AudioContext, param: AudioParam, value: number, tau = 0.008) {
+  if (!Number.isFinite(value)) return;
+  const t = ctx.currentTime;
+  param.cancelScheduledValues(t);
+  param.setValueAtTime(param.value, t);
+  param.setTargetAtTime(value, t, tau);
+}
 export const HOT_CUES = 8;
+
+/** Mono copy of a decoded buffer (never the buffer's own memory: it may be transferred). */
+export function monoOf(buffer: AudioBuffer): Float32Array {
+  const channels: Float32Array[] = [];
+  for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
+  return channels.length === 1 ? channels[0].slice() : toMono(channels);
+}
+
+/** Track features in the background; retries once on the main thread if the worker died. */
+export async function featuresOf(buffer: AudioBuffer, detailRate: number, withBeatKey: boolean) {
+  try {
+    return await analyseInBackground(monoOf(buffer), buffer.sampleRate, detailRate, withBeatKey);
+  } catch {
+    return analyseInBackground(monoOf(buffer), buffer.sampleRate, detailRate, withBeatKey);
+  }
+}
 
 /** BPM, beat grid and key of a decoded track. */
 export function analyseSamples(mono: Float32Array, sampleRate: number): TrackAnalysis {

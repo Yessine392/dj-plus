@@ -121,6 +121,7 @@ function runButton(action: string) {
   else if (what === 'sync') deck.syncTo(engine.other(id));
   else if (what === 'loop4') deck.toggleLoop(4);
   else if (what === 'brake') deck.brake();
+  else if (what === 'pfl') engine.setPfl(id, !deck.pfl);
   else if (what.startsWith('hotcue')) deck.hotCue(Number(what.slice(6)) - 1);
   app.touch(id);
 }
@@ -133,6 +134,8 @@ function runKnob(action: string, m: ParsedMidi) {
   const app = useApp.getState();
   if (action === 'crossfader') return app.setCrossfader(v * 2 - 1);
   if (action === 'master') return engine.setMasterVolume(v);
+  if (action === 'cuemix') return engine.setCueMix(v);
+  if (action === 'cuevol') return engine.setCueVolume(v);
   const [id, what] = action.split('.') as [DeckId, string];
   const deck = engine.deck(id);
   if (what === 'volume') deck.setVolume(v);
@@ -140,5 +143,6 @@ function runKnob(action: string, m: ParsedMidi) {
   else if (what === 'high' || what === 'mid' || what === 'low') deck.setEq(what, eqFrom(v));
   else if (what === 'filter') deck.setFilter(Math.abs(v - 0.5) < 0.02 ? 0 : v * 2 - 1);
   else if (what === 'echo') deck.setEcho(v);
+  else if (what === 'phaser') deck.setPhaser(v);
   app.touch(id);
 }
