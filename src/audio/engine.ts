@@ -191,8 +191,7 @@ class MixerEngine {
 
   setMasterVolume(v: number) {
     this.masterVolume = v;
-    const ctx = this.ensure();
-    smooth(ctx, this.master!.gain, v * v);
+    this.applyMaster();
   }
 
   /** Master peak (0..1+, before the limiter) and whether the limiter is working. */
@@ -401,57 +400,36 @@ class MixerEngine {
 
   /* ------------------------------ recording ------------------------------ */
 
-  /** Mix recording: web only (MediaRecorder on the browser's own audio graph). */
-  get canRecord(): boolean {
-    return Platform.OS === 'web' && typeof (globalThis as { MediaRecorder?: unknown }).MediaRecorder !== 'undefined';
-  }
-
-  private recorder: { rec: MediaRecorder; chunks: Blob[]; started: number } | null = null;
-
-  get isRecording() {
-    return this.recorder !== null;
-  }
-
-  get recordingSeconds() {
-    return this.recorder ? (Date.now() - this.recorder.started) / 1000 : 0;
-  }
-
-  startRecording() {
-    if (!this.canRecord || this.recorder) return;
+  /**
+   * The browser's own AudioContext and master node (web build only): the recorder and
+   * the microphone plug into them. Null on phones.
+   */
+  webGraph(): { ctx: globalThis.AudioContext; master: globalThis.AudioNode } | null {
+    if (Platform.OS !== 'web') return null;
     this.ensure();
     // The web build wraps the browser's AudioContext/GainNode: reach the native objects.
-    const nativeCtx = nativeContext(this.ctx!);
-    // Record the limited master (what the audience hears), never the headphones.
-    const nativeMaster = nativeNode(this.masterOut!);
-    const dest = nativeCtx.createMediaStreamDestination();
-    nativeMaster.connect(dest);
-    const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported(t));
-    const rec = new MediaRecorder(dest.stream, type ? { mimeType: type, audioBitsPerSecond: 256000 } : undefined);
-    const chunks: Blob[] = [];
-    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-    rec.start(1000);
-    this.recorder = { rec, chunks, started: Date.now() };
+    const ctx = (this.ctx as unknown as { context?: globalThis.AudioContext }).context;
+    // The limited master (what the audience hears), never the headphones.
+    const master = (this.masterOut as unknown as { node?: globalThis.AudioNode }).node;
+    return ctx && master ? { ctx, master } : null;
   }
 
-  /** Stops and downloads the recording. */
-  stopRecording() {
-    const r = this.recorder;
-    if (!r) return;
-    this.recorder = null;
-    r.rec.onstop = () => {
-      const type = r.rec.mimeType || 'audio/webm';
-      const blob = new Blob(r.chunks, { type });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
-      a.href = url;
-      a.download = `mix-djplus-${stamp}.${type.includes('mp4') ? 'm4a' : 'webm'}`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    };
-    r.rec.stop();
+  /** Talkover: lowers the music while the DJ speaks (1 = no ducking). */
+  private duck = 1;
+  setDuck(level: number) {
+    this.duck = level;
+    this.applyMaster(0.12);
+  }
+
+  private applyMaster(ramp = 0) {
+    const ctx = this.ensure();
+    const target = this.masterVolume * this.masterVolume * this.duck;
+    const native = (this.master as unknown as { node?: globalThis.GainNode }).node;
+    if (ramp && native?.gain && this.ctx) {
+      const t = (this.ctx as unknown as { context: globalThis.AudioContext }).context.currentTime;
+      native.gain.cancelScheduledValues(t);
+      native.gain.setTargetAtTime(target, t, ramp / 3);
+    } else smooth(ctx, this.master!.gain, target);
   }
 }
 
