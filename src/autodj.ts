@@ -1,4 +1,4 @@
-import type { Deck, DeckId } from './audio/Deck';
+import type { Deck, DeckId, TrackInfo } from './audio/Deck';
 import { engine } from './audio/engine';
 import { pickNext } from './library/query';
 import { useApp } from './store';
@@ -15,6 +15,8 @@ let timer: ReturnType<typeof setInterval> | null = null;
 let loadingNext = false;
 /** Track id we already started a transition into (so we don't start it twice). */
 let transitionTo: string | null = null;
+/** Tracks that failed to load (unreadable file, dead link): never picked again. */
+const failed = new Set<string>();
 
 const FADE_BEATS = 16;
 
@@ -25,12 +27,12 @@ function liveDeck(): DeckId {
 
 function nextTrackId(target: Deck | null, onDecks: Set<string>) {
   const s = useApp.getState();
-  const queued = s.queue.find((id) => !onDecks.has(id) && s.library.some((t) => t.id === id));
+  const queued = s.queue.find((id) => !onDecks.has(id) && !failed.has(id) && s.library.some((t) => t.id === id));
   if (queued) return queued;
   const items = s.library
     .filter((t) => t.source === 'local')
     .map((t) => ({ ...t, bpm: s.analysis[t.id]?.bpm, key: s.analysis[t.id]?.key }));
-  const exclude = new Set([...Object.keys(s.played), ...onDecks]);
+  const exclude = new Set([...Object.keys(s.played), ...onDecks, ...failed]);
   const ref = target?.track && target.bpm > 0 ? { bpm: target.currentBpm, key: target.currentKey } : null;
   return pickNext(items, ref, exclude)?.id ?? null;
 }
@@ -50,10 +52,7 @@ async function tick() {
       const id = nextTrackId(null, onDecks);
       const t = id && s.library.find((x) => x.id === id);
       if (!t) return;
-      loadingNext = true;
-      s.dequeue(t.id);
-      await s.loadTrack(liveId, t);
-      loadingNext = false;
+      if (!(await loadInto(liveId, t))) return;
     }
     await engine.resume();
     live.play();
@@ -72,10 +71,7 @@ async function tick() {
     const id = nextTrackId(live, onDecks);
     const t = id && s.library.find((x) => x.id === id);
     if (!t) return;
-    loadingNext = true;
-    s.dequeue(t.id);
-    await s.loadTrack(otherId, t);
-    loadingNext = false;
+    await loadInto(otherId, t);
     return;
   }
 
@@ -104,13 +100,22 @@ export async function skipNext() {
   const id = nextTrackId(live, onDecks);
   const t = id && s.library.find((x) => x.id === id);
   if (!t) return;
+  await loadInto(otherId, t);
+}
+
+/** Loads a track for the Auto DJ; false (and the track is set aside) if it fails. */
+async function loadInto(id: DeckId, t: TrackInfo): Promise<boolean> {
+  const s = useApp.getState();
   loadingNext = true;
   try {
     s.dequeue(t.id);
-    await s.loadTrack(otherId, t);
+    await s.loadTrack(id, t);
   } finally {
     loadingNext = false;
   }
+  const ok = engine.deck(id).track?.id === t.id;
+  if (!ok) failed.add(t.id);
+  return ok;
 }
 
 export function startAutoDj() {

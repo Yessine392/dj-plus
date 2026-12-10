@@ -112,3 +112,20 @@ test('un fichier illisible n’efface pas le morceau en place ni ses hot cues', 
   await loadOnDeck(page, 'A', BEAT_120);
   await expect.poll(bg).toBe(set);
 });
+
+test('l’AUTO DJ saute un fichier illisible et lance le morceau suivant', async ({ page }) => {
+  // Regression: the Auto DJ picked the same unreadable file again on every
+  // tick, forever, and the set never started.
+  await openLibrary(page, 'A');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByText('+ Importer').click();
+  await (await chooser).setFiles([{ name: 'Broken.wav', mimeType: 'audio/wav', buffer: Buffer.from('pas du son'.repeat(200)) }]);
+  await expect(page.getByText('Broken', { exact: true })).toBeVisible();
+  await importTracks(page, [BEAT_120]);
+  await expect(page.getByText(/Analyse BPM/)).toBeHidden();
+  await page.getByText('✕', { exact: true }).click();
+
+  await page.getByText('AUTO DJ', { exact: true }).click();
+  await expect(deck(page, 'A').getByText('Beat 120', { exact: true })).toBeVisible();
+  await expect.poll(() => position(page, 'A'), { timeout: 10_000 }).toBeGreaterThan(1);
+});
