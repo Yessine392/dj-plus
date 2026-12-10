@@ -18,6 +18,8 @@ export default defineConfig({
     baseURL: `http://localhost:${PORT}`,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
+    // The app follows the browser language: the tests read the French interface.
+    locale: 'fr-FR',
     launchOptions: { args: ['--autoplay-policy=no-user-gesture-required'] },
   },
   projects: [
