@@ -20,6 +20,8 @@ export function CrossfaderBar({ stacked = false }: { stacked?: boolean }) {
   const setCrossfader = useApp((s) => s.setCrossfader);
   const autoFade = useApp((s) => s.autoFade);
   const startAutoFade = useApp((s) => s.startAutoFade);
+  const stemFade = useApp((s) => s.stemFade);
+  const setStemFade = useApp((s) => s.setStemFade);
   const slider = (
     <Slider
       value={crossfader}
@@ -47,6 +49,18 @@ export function CrossfaderBar({ stacked = false }: { stacked?: boolean }) {
   );
   const a = <Text style={[styles.label, { color: colors.deckA }]}>A</Text>;
   const b = <Text style={[styles.label, { color: colors.deckB }]}>B</Text>;
+  // AUTO also swaps stems (bass swap, vocal hand-off) on decks whose stems are ready.
+  const stems = (
+    <Pressable
+      style={[styles.auto, { borderColor: stemFade ? colors.text : colors.panelHi }]}
+      onPress={() => setStemFade(!stemFade)}
+      accessibilityRole="switch"
+      accessibilityState={{ checked: stemFade }}
+      accessibilityLabel={t('a11y.stemFade')}
+    >
+      <Text style={[styles.autoText, { color: stemFade ? colors.text : colors.dim }]}>{stemFade ? 'STEMS\n✓' : 'STEMS\n—'}</Text>
+    </Pressable>
+  );
   // Narrow column (phone sideways): full-width fader, labels and AUTO underneath.
   if (stacked)
     return (
@@ -55,6 +69,7 @@ export function CrossfaderBar({ stacked = false }: { stacked?: boolean }) {
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           {a}
           {auto}
+          {stems}
           {b}
         </View>
       </HelpZone>
@@ -65,6 +80,7 @@ export function CrossfaderBar({ stacked = false }: { stacked?: boolean }) {
       <View style={{ flex: 1 }}>{slider}</View>
       {b}
       {auto}
+      {stems}
     </HelpZone>
   );
 }

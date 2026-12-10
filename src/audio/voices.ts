@@ -82,8 +82,9 @@ export class BufferVoice implements Voice {
     return this.src;
   }
 
-  start(offset: number, rate: number, loop: Loop | null, semitones: number): number {
-    const t = this.ctx.currentTime;
+  /** `at`: context time to start (default now), so several voices can start on the same sample. */
+  start(offset: number, rate: number, loop: Loop | null, semitones: number, at?: number): number {
+    const t = Math.max(this.ctx.currentTime, at ?? 0);
     this.src.playbackRate.value = rate;
     if (this.pitchCorrection && semitones) this.src.detune.value = semitones * 100;
     if (loop) this.setLoop(loop);
@@ -127,6 +128,61 @@ export class BufferVoice implements Voice {
     } else {
       this.src.loop = false;
     }
+  }
+}
+
+/** One buffer and where it plays into (the trim, or a stem's gain). */
+export interface Layer {
+  buffer: AudioBuffer;
+  input: AudioNode;
+}
+
+/**
+ * Several buffers played in lockstep (stems: instruments, drums+bass, vocals). Every
+ * layer is a BufferVoice started on the same context time, `lookahead` seconds ahead so
+ * the asynchronously-built web key-lock nodes are all ready in time.
+ */
+export class LayeredVoice implements Voice {
+  readonly kind: 'plain' | 'stretch';
+  onEnded: (() => void) | null = null;
+  readonly voices: BufferVoice[];
+
+  constructor(
+    private ctx: AudioContext,
+    layers: Layer[],
+    pitchCorrection: boolean,
+    readonly lookahead: number,
+  ) {
+    this.kind = pitchCorrection ? 'stretch' : 'plain';
+    this.voices = layers.map((l) => new BufferVoice(ctx, l.buffer, l.input, pitchCorrection));
+    if (this.voices[0]) this.voices[0].onEnded = () => this.onEnded?.();
+  }
+
+  /** The raw sources, for effects that automate the rate (brake, spinback). */
+  get nodes() {
+    return this.voices.map((v) => v.node);
+  }
+
+  start(offset: number, rate: number, loop: Loop | null, semitones: number): number {
+    const at = this.ctx.currentTime + this.lookahead;
+    for (const v of this.voices) v.start(offset, rate, loop, semitones, at);
+    return at;
+  }
+
+  stop() {
+    for (const v of this.voices) v.stop();
+  }
+
+  setRate(rate: number) {
+    for (const v of this.voices) v.setRate(rate);
+  }
+
+  setSemitones(semitones: number) {
+    for (const v of this.voices) v.setSemitones(semitones);
+  }
+
+  setLoop(loop: Loop | null) {
+    for (const v of this.voices) v.setLoop(loop);
   }
 }
 

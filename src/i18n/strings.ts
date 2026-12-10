@@ -37,6 +37,7 @@ export const fr = {
   'a11y.sync': 'SYNC deck {id} : caler le tempo sur l’autre deck',
   'a11y.keyLock': 'Key lock deck {id} : garder la tonalité quand le tempo change',
   'a11y.half': 'Diviser le BPM par deux',
+  'a11y.stemFade': 'Le fondu AUTO échange aussi les stems (basse, voix)',
   'a11y.pfl': 'Pré-écoute du deck {id} au casque',
   'a11y.keyDown': 'Baisser d’un demi-ton',
   'a11y.keyUp': 'Monter d’un demi-ton',
@@ -184,6 +185,8 @@ export const fr = {
   'ob.5.text': 'Sous chaque platine, les onglets PADS et EFFETS donnent hot cues, boucles, écho, reverb… AUTO DJ enchaîne seul des morceaux qui vont bien ensemble. Un doute ? Le bouton ? en haut explique chaque zone.',
 
   // ---------- contextual help ----------
+  'tip.stems.title': 'Stems',
+  'tip.stems.text': 'STEMS sépare le morceau en voix, batterie, basse et instruments. Touche = couper / remettre, appui long = solo. Séparation faite sur l’appareil (approximative : des synthés centrés peuvent passer dans la voix).',
   'tip.deck.title': 'Platine',
   'tip.deck.text': 'Touche le titre pour charger un morceau depuis la bibliothèque. À droite : le BPM actuel et le temps écoulé / restant. Le cadre clignote en rouge pendant les 30 dernières secondes.',
   'tip.tools.title': 'Tonalité et BPM',
@@ -250,6 +253,7 @@ export const en: Record<StringKey, string> = {
   'a11y.sync': 'SYNC deck {id}: match the other deck’s tempo',
   'a11y.keyLock': 'Key lock deck {id}: keep the key when the tempo changes',
   'a11y.half': 'Halve the BPM',
+  'a11y.stemFade': 'AUTO fade also swaps stems (bass, vocals)',
   'a11y.pfl': 'Cue deck {id} in the headphones',
   'a11y.keyDown': 'Down one semitone',
   'a11y.keyUp': 'Up one semitone',
@@ -389,6 +393,8 @@ export const en: Record<StringKey, string> = {
   'ob.5.title': 'Pads, FX and AUTO DJ',
   'ob.5.text': 'Under each deck, the PADS and FX tabs hold hot cues, loops, echo, reverb… AUTO DJ chains tracks that go well together on its own. Not sure? The ? button at the top explains every area.',
 
+  'tip.stems.title': 'Stems',
+  'tip.stems.text': 'STEMS splits the track into vocals, drums, bass and instruments. Tap = mute / unmute, long press = solo. Separation runs on the device (approximate: centred synths can leak into the vocals).',
   'tip.deck.title': 'Deck',
   'tip.deck.text': 'Tap the title to load a track from the library. On the right: the current BPM and elapsed / remaining time. The frame blinks red during the last 30 seconds.',
   'tip.tools.title': 'Key and BPM',
@@ -446,7 +452,7 @@ export function detectLang(locales: readonly (string | undefined)[]): Lang {
 }
 
 /** Help zones of the mixer, in the order the guide lists them. */
-export const TIP_IDS = ['deck', 'tools', 'waveform', 'transport', 'eq', 'faders', 'pads', 'fx', 'phase', 'crossfader', 'autodj', 'sampler'] as const;
+export const TIP_IDS = ['deck', 'tools', 'waveform', 'transport', 'eq', 'faders', 'pads', 'fx', 'phase', 'crossfader', 'autodj', 'sampler', 'stems'] as const;
 export type TipId = (typeof TIP_IDS)[number];
 
 /** Number of tutorial slides (keys ob.1 … ob.N). */

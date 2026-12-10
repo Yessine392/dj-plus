@@ -28,6 +28,11 @@ const deckActions = (d: 'A' | 'B'): MidiAction[] => [
   { id: `${d}.filter`, label: 'Filtre', kind: 'knob', group: `Deck ${d}` },
   { id: `${d}.echo`, label: 'Écho', kind: 'knob', group: `Deck ${d}` },
   { id: `${d}.phaser`, label: 'Phaser', kind: 'knob', group: `Deck ${d}` },
+  { id: `${d}.stems`, label: 'Stems : séparer', kind: 'button', group: `Deck ${d}` },
+  { id: `${d}.mute-vocals`, label: 'Stems : couper la voix', kind: 'button', group: `Deck ${d}` },
+  { id: `${d}.mute-drums`, label: 'Stems : couper la batterie', kind: 'button', group: `Deck ${d}` },
+  { id: `${d}.mute-bass`, label: 'Stems : couper la basse', kind: 'button', group: `Deck ${d}` },
+  { id: `${d}.mute-inst`, label: 'Stems : couper les instruments', kind: 'button', group: `Deck ${d}` },
 ];
 
 export const MIDI_ACTIONS: MidiAction[] = [
