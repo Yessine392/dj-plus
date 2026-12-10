@@ -14,39 +14,57 @@ import type { StringKey } from '../i18n/strings';
 import { HelpZone } from './Help';
 
 /** Crossfader + automatic transition. */
-export function CrossfaderBar() {
+export function CrossfaderBar({ stacked = false }: { stacked?: boolean }) {
   const t = useT();
   const crossfader = useApp((s) => s.crossfader);
   const setCrossfader = useApp((s) => s.setCrossfader);
   const autoFade = useApp((s) => s.autoFade);
   const startAutoFade = useApp((s) => s.startAutoFade);
+  const slider = (
+    <Slider
+      value={crossfader}
+      min={-1}
+      max={1}
+      resetValue={0}
+      a11yLabel={t('a11y.crossfader')}
+      a11yValue={crossfader < -0.05 ? `A ${Math.round(-crossfader * 100)} %` : crossfader > 0.05 ? `B ${Math.round(crossfader * 100)} %` : 'A = B'}
+      onChange={(x) => {
+        if (useApp.getState().autoFade) startAutoFade(); // grabbing the fader cancels AUTO
+        setCrossfader(x);
+      }}
+    />
+  );
+  const auto = (
+    <Pressable
+      style={[styles.auto, autoFade && { backgroundColor: colors.cue }]}
+      onPress={startAutoFade}
+      accessibilityRole="button"
+      accessibilityState={{ busy: autoFade }}
+      accessibilityLabel={t('a11y.autoFade')}
+    >
+      <Text style={[styles.autoText, autoFade && { color: '#000' }]}>AUTO{'\n'}⇄</Text>
+    </Pressable>
+  );
+  const a = <Text style={[styles.label, { color: colors.deckA }]}>A</Text>;
+  const b = <Text style={[styles.label, { color: colors.deckB }]}>B</Text>;
+  // Narrow column (phone sideways): full-width fader, labels and AUTO underneath.
+  if (stacked)
+    return (
+      <HelpZone id="crossfader" style={{ gap: 4, paddingHorizontal: 4 }}>
+        {slider}
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          {a}
+          {auto}
+          {b}
+        </View>
+      </HelpZone>
+    );
   return (
     <HelpZone id="crossfader" style={styles.xfade}>
-      <Text style={[styles.label, { color: colors.deckA }]}>A</Text>
-      <View style={{ flex: 1 }}>
-        <Slider
-          value={crossfader}
-          min={-1}
-          max={1}
-          resetValue={0}
-          a11yLabel={t('a11y.crossfader')}
-          a11yValue={crossfader < -0.05 ? `A ${Math.round(-crossfader * 100)} %` : crossfader > 0.05 ? `B ${Math.round(crossfader * 100)} %` : 'A = B'}
-          onChange={(x) => {
-            if (useApp.getState().autoFade) startAutoFade(); // grabbing the fader cancels AUTO
-            setCrossfader(x);
-          }}
-        />
-      </View>
-      <Text style={[styles.label, { color: colors.deckB }]}>B</Text>
-      <Pressable
-        style={[styles.auto, autoFade && { backgroundColor: colors.cue }]}
-        onPress={startAutoFade}
-        accessibilityRole="button"
-        accessibilityState={{ busy: autoFade }}
-        accessibilityLabel={t('a11y.autoFade')}
-      >
-        <Text style={[styles.autoText, autoFade && { color: '#000' }]}>AUTO{'\n'}⇄</Text>
-      </Pressable>
+      {a}
+      <View style={{ flex: 1 }}>{slider}</View>
+      {b}
+      {auto}
     </HelpZone>
   );
 }

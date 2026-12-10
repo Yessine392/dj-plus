@@ -174,12 +174,12 @@ export function DeckPanel({ id, layout = 'full', narrow = false }: { id: DeckId;
               touch(id);
             }}
             color={colors.text}
-            size={40}
+            size={44}
             showKill={false}
           />
-          <Knob label="HIGH" a11yLabel={`HIGH ${id}`} a11yValue={t('a11y.db', { n: eq.high.toFixed(0) })} value={eq.high} min={EQ_MIN_DB} max={EQ_MAX_DB} onChange={(v) => changeEq('high', v)} color={color} />
-          <Knob label="MID" a11yLabel={`MID ${id}`} a11yValue={t('a11y.db', { n: eq.mid.toFixed(0) })} value={eq.mid} min={EQ_MIN_DB} max={EQ_MAX_DB} onChange={(v) => changeEq('mid', v)} color={color} />
-          <Knob label="LOW" a11yLabel={`LOW ${id}`} a11yValue={t('a11y.db', { n: eq.low.toFixed(0) })} value={eq.low} min={EQ_MIN_DB} max={EQ_MAX_DB} onChange={(v) => changeEq('low', v)} color={color} />
+          <Knob label="HIGH" a11yLabel={`HIGH ${id}`} a11yValue={t('a11y.db', { n: eq.high.toFixed(0) })} value={eq.high} min={EQ_MIN_DB} max={EQ_MAX_DB} onChange={(v) => changeEq('high', v)} color={color} size={44} />
+          <Knob label="MID" a11yLabel={`MID ${id}`} a11yValue={t('a11y.db', { n: eq.mid.toFixed(0) })} value={eq.mid} min={EQ_MIN_DB} max={EQ_MAX_DB} onChange={(v) => changeEq('mid', v)} color={color} size={44} />
+          <Knob label="LOW" a11yLabel={`LOW ${id}`} a11yValue={t('a11y.db', { n: eq.low.toFixed(0) })} value={eq.low} min={EQ_MIN_DB} max={EQ_MAX_DB} onChange={(v) => changeEq('low', v)} color={color} size={44} />
         </HelpZone>
 
         <HelpZone id="faders" style={styles.faders}>
@@ -477,10 +477,10 @@ const styles = StyleSheet.create({
   bpm: { fontSize: 22, fontWeight: '700', fontVariant: ['tabular-nums'] },
   small: { color: colors.dim, fontSize: 11, fontVariant: ['tabular-nums'] },
   loading: { height: 64, alignItems: 'center', justifyContent: 'center', gap: 4 },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  row: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 8, alignItems: 'center', justifyContent: 'space-between' },
   transport: { width: 124, flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  transportNarrow: { width: 106 },
-  btnNarrow: { width: 48, height: 48 },
+  transportNarrow: { width: '100%', flexWrap: 'nowrap' },
+  btnNarrow: { flex: 1, width: undefined, height: 44 },
   btn: {
     width: 56,
     height: 50,
@@ -493,7 +493,7 @@ const styles = StyleSheet.create({
   },
   cueBtn: { borderColor: colors.cue },
   btnText: { color: colors.text, fontWeight: '700', fontSize: 14, textAlign: 'center' },
-  eq: { flexDirection: 'column', alignItems: 'center', gap: 2 },
+  eq: { flexDirection: 'row', flexWrap: 'wrap', width: 116, justifyContent: 'center', alignItems: 'center', rowGap: 4 },
   faders: { flexDirection: 'row', gap: 8 },
   pads: { flexDirection: 'row', gap: 6, flexWrap: 'wrap' },
   pad: { flex: 1, minWidth: 30, height: 38, borderRadius: 6, backgroundColor: colors.panelHi, alignItems: 'center', justifyContent: 'center' },

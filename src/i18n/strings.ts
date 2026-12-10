@@ -56,7 +56,7 @@ export const fr = {
   'a11y.db': '{n} dB',
 
   // ---------- decks ----------
-  'deck.empty': 'Touchez pour charger un morceau',
+  'deck.empty': 'Charger un morceau',
   'deck.analysing': 'Analyse du morceau…',
   'deck.keyLock': 'KEY\nLOCK',
   'deck.tab.pads': 'PADS',
@@ -261,7 +261,7 @@ export const en: Record<StringKey, string> = {
   'a11y.percent': '{n}%',
   'a11y.db': '{n} dB',
 
-  'deck.empty': 'Tap to load a track',
+  'deck.empty': 'Load a track',
   'deck.analysing': 'Analysing track…',
   'deck.keyLock': 'KEY\nLOCK',
   'deck.tab.pads': 'PADS',
