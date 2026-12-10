@@ -19,6 +19,7 @@ const deckActions = (d: 'A' | 'B'): MidiAction[] => [
   ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ id: `${d}.hotcue${n}`, label: `Hot cue ${n}`, kind: 'button' as const, group: `Deck ${d}` })),
   { id: `${d}.loop4`, label: 'Boucle 4 temps', kind: 'button', group: `Deck ${d}` },
   { id: `${d}.brake`, label: 'BRAKE', kind: 'button', group: `Deck ${d}` },
+  { id: `${d}.pfl`, label: 'Casque (pré-écoute)', kind: 'button', group: `Deck ${d}` },
   { id: `${d}.volume`, label: 'Volume', kind: 'knob', group: `Deck ${d}` },
   { id: `${d}.tempo`, label: 'Tempo', kind: 'knob', group: `Deck ${d}` },
   { id: `${d}.high`, label: 'EQ aigus', kind: 'knob', group: `Deck ${d}` },
@@ -26,11 +27,14 @@ const deckActions = (d: 'A' | 'B'): MidiAction[] => [
   { id: `${d}.low`, label: 'EQ basses', kind: 'knob', group: `Deck ${d}` },
   { id: `${d}.filter`, label: 'Filtre', kind: 'knob', group: `Deck ${d}` },
   { id: `${d}.echo`, label: 'Écho', kind: 'knob', group: `Deck ${d}` },
+  { id: `${d}.phaser`, label: 'Phaser', kind: 'knob', group: `Deck ${d}` },
 ];
 
 export const MIDI_ACTIONS: MidiAction[] = [
   { id: 'crossfader', label: 'Crossfader', kind: 'knob', group: 'Mixer' },
   { id: 'master', label: 'Volume master', kind: 'knob', group: 'Mixer' },
+  { id: 'cuemix', label: 'Casque : cue ↔ master', kind: 'knob', group: 'Mixer' },
+  { id: 'cuevol', label: 'Volume casque', kind: 'knob', group: 'Mixer' },
   ...[1, 2, 3, 4, 5, 6].map((n) => ({ id: `sampler${n}`, label: `Sampler ${n}`, kind: 'button' as const, group: 'Mixer' })),
   ...deckActions('A'),
   ...deckActions('B'),

@@ -77,6 +77,13 @@ export function DeckPanel({ id }: { id: DeckId }) {
           <KeyBadge code={myKey} against={otherKey} />
           {h && <Text style={[styles.small, { color: harmonyColors[h] }]}>{HARMONY_LABEL[h]}</Text>}
           <View style={{ flex: 1 }} />
+          <Pressable
+            style={[styles.tool, deck.pfl && { backgroundColor: colors.cue, borderColor: colors.cue }]}
+            onPress={act(() => engine.setPfl(id, !deck.pfl))}
+            accessibilityLabel="Pré-écoute au casque"
+          >
+            <Text style={[styles.toolText, deck.pfl && { color: '#000' }]}>🎧</Text>
+          </Pressable>
           <Pressable style={styles.tool} onPress={act(() => { deck.setBpm(deck.bpm / 2); saveAnalysis(id); })}>
             <Text style={styles.toolText}>÷2</Text>
           </Pressable>
@@ -209,6 +216,7 @@ export function DeckPanel({ id }: { id: DeckId }) {
         <Knob label="REVERB" value={deck.reverbAmount} min={0} max={1} onChange={live((v) => deck.setReverb(v))} color={color} size={36} showKill={false} />
         <Knob label="FLANGER" value={deck.flangerAmount} min={0} max={1} onChange={live((v) => deck.setFlanger(v))} color={color} size={36} showKill={false} />
         <Knob label="TRANS" value={deck.transAmount} min={0} max={1} onChange={live((v) => deck.setTrans(v))} color={color} size={36} showKill={false} />
+        <Knob label="PHASER" value={deck.phaserAmount} min={0} max={1} onChange={live((v) => deck.setPhaser(v))} color={color} size={36} showKill={false} />
       </View>
       <View style={styles.echoBeats}>
         <Text style={[styles.small, { alignSelf: 'center' }]}>TEMPS FX</Text>
@@ -218,9 +226,24 @@ export function DeckPanel({ id }: { id: DeckId }) {
           </Pressable>
         ))}
       </View>
+      <View style={styles.echoBeats}>
+        <Text style={[styles.small, { alignSelf: 'center' }]}>TON</Text>
+        <Pressable onPress={act(() => deck.setKeyShift(deck.keyShift - 1))} style={styles.chip}>
+          <Text style={styles.chipText}>♭ −1</Text>
+        </Pressable>
+        <Pressable onPress={act(() => deck.setKeyShift(0))} style={[styles.chip, deck.keyShift !== 0 && { borderColor: color }]}>
+          <Text style={styles.chipText}>{deck.keyShift > 0 ? `+${deck.keyShift}` : deck.keyShift}</Text>
+        </Pressable>
+        <Pressable onPress={act(() => deck.setKeyShift(deck.keyShift + 1))} style={styles.chip}>
+          <Text style={styles.chipText}>♯ +1</Text>
+        </Pressable>
+        <Pressable onPress={act(() => deck.killTails())} style={styles.chip}>
+          <Text style={styles.chipText}>COUPER FX</Text>
+        </Pressable>
+      </View>
       <Text style={styles.hint}>
         Pads : HOT CUE (appui long pour effacer) · BOUCLE · ROLL (maintenir : boucle puis retour là où le morceau en serait) · SAUT en temps ·
-        Q : quantize · ÷2 ×2 TAP : corriger le BPM · ◀︎ ▶︎ (maintenir) : caler à l'oreille · TEMPS FX : durée de l'écho et du TRANS
+        Q : quantize · ÷2 ×2 TAP : corriger le BPM · ◀︎ ▶︎ (maintenir) : caler à l'oreille · TEMPS FX : durée de l'écho, du TRANS et du PHASER · l'écho et la reverb s'éteignent en douceur (COUPER FX pour les arrêter net) · TON : transposer sans changer le tempo · 🎧 : écouter ce deck au casque
       </Text>
       </>)}
     </LiveFrame>

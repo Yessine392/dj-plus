@@ -42,3 +42,4 @@ yarn-error.*
 
 .env
 public/react-native-audio-api/
+public/analysis-worker.js
