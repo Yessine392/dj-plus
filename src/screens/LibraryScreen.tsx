@@ -10,12 +10,15 @@ import { colors, deckColor } from '../ui/theme';
 import { KeyBadge } from '../ui/KeyBadge';
 import { engine } from '../audio/engine';
 import { queryLibrary, type SortBy } from '../library/query';
+import { useT } from '../i18n';
+import type { StringKey } from '../i18n/strings';
 
 type Tab = 'local' | 'online' | 'playlists';
 
-const TAB_LABELS: Record<Tab, string> = { local: 'Ma biblio', online: 'En ligne', playlists: 'Playlists' };
+const TAB_LABELS: Record<Tab, StringKey> = { local: 'lib.tab.local', online: 'lib.tab.online', playlists: 'lib.tab.playlists' };
 
 export function LibraryScreen() {
+  const t = useT();
   const target = useApp((s) => s.libraryOpenFor)!;
   const library = useApp((s) => s.library);
   const addToLibrary = useApp((s) => s.addToLibrary);
@@ -23,25 +26,25 @@ export function LibraryScreen() {
   const close = () => useApp.getState().openLibrary(null);
   const [tab, setTab] = useState<Tab>('local');
 
-  const load = (t: TrackInfo) => {
+  const load = (track: TrackInfo) => {
     close();
-    void loadTrack(target, t);
+    void loadTrack(target, track);
   };
 
   return (
     <View style={styles.wrap}>
       <View style={styles.top}>
-        <Text style={styles.h1}>
-          Charger sur le deck <Text style={{ color: deckColor(target) }}>{target}</Text>
+        <Text style={styles.h1} accessibilityRole="header">
+          {t('lib.loadOn')} <Text style={{ color: deckColor(target) }}>{target}</Text>
         </Text>
-        <Pressable onPress={close} hitSlop={12}>
+        <Pressable onPress={close} hitSlop={12} accessibilityRole="button" accessibilityLabel={t('common.close')}>
           <Text style={styles.close}>✕</Text>
         </Pressable>
       </View>
-      <View style={styles.tabs}>
-        {(['local', 'online', 'playlists'] as Tab[]).map((t) => (
-          <Pressable key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabOn]}>
-            <Text style={styles.tabText} numberOfLines={1}>{TAB_LABELS[t]}</Text>
+      <View style={styles.tabs} accessibilityRole="tablist">
+        {(['local', 'online', 'playlists'] as Tab[]).map((k) => (
+          <Pressable key={k} onPress={() => setTab(k)} style={[styles.tab, tab === k && styles.tabOn]} accessibilityRole="tab" accessibilityState={{ selected: tab === k }}>
+            <Text style={styles.tabText} numberOfLines={1}>{t(TAB_LABELS[k])}</Text>
           </Pressable>
         ))}
       </View>
@@ -61,15 +64,16 @@ export function LibraryScreen() {
   );
 }
 
-const SORTS: { id: SortBy; label: string }[] = [
-  { id: 'added', label: 'Récents' },
-  { id: 'title', label: 'Titre' },
-  { id: 'bpm', label: 'BPM' },
-  { id: 'key', label: 'Tonalité' },
+const SORTS: { id: SortBy; label: StringKey }[] = [
+  { id: 'added', label: 'sort.added' },
+  { id: 'title', label: 'sort.title' },
+  { id: 'bpm', label: 'sort.bpm' },
+  { id: 'key', label: 'sort.key' },
 ];
 
 /** The user's own files: search, sort, and "what mixes with the other deck". */
 function LocalTab({ target, tracks, onImport, onPick }: { target: DeckId; tracks: TrackInfo[]; onImport: () => void; onPick: (t: TrackInfo) => void }) {
+  const t = useT();
   const analysis = useApp((s) => s.analysis);
   const played = useApp((s) => s.played);
   const analysing = useApp((s) => s.analysing);
@@ -85,12 +89,12 @@ function LocalTab({ target, tracks, onImport, onPick }: { target: DeckId; tracks
   // Files and online tracks kept with "+" (Audius, SoundCloud…) live together.
   const local = tracks;
   const items = queryLibrary(
-    local.map((t) => ({ ...t, bpm: analysis[t.id]?.bpm, key: analysis[t.id]?.key })),
+    local.map((x) => ({ ...x, bpm: analysis[x.id]?.bpm, key: analysis[x.id]?.key })),
     { q, sort, compatibleWith: compat && ref ? ref : null },
   );
   // When looking for the next track, the ones already played go to the bottom.
   if (compat) items.sort((a, b) => Number(!!played[a.id]) - Number(!!played[b.id]));
-  const pending = local.filter((t) => !analysis[t.id]).length;
+  const pending = local.filter((x) => !analysis[x.id]).length;
 
   return (
     <View style={{ flex: 1, gap: 8 }}>
@@ -98,24 +102,24 @@ function LocalTab({ target, tracks, onImport, onPick }: { target: DeckId; tracks
         <TextInput
           value={q}
           onChangeText={setQ}
-          placeholder={`Rechercher parmi ${local.length} morceau${local.length > 1 ? 'x' : ''}…`}
+          placeholder={t(local.length > 1 ? 'lib.searchN' : 'lib.search1', { n: local.length })}
           placeholderTextColor={colors.dim}
           style={styles.input}
         />
         <Pressable style={styles.smallBtn} onPress={onImport}>
-          <Text style={styles.tabText}>+ Importer</Text>
+          <Text style={styles.tabText}>{t('lib.import')}</Text>
         </Pressable>
       </View>
       <View style={styles.chips}>
         {SORTS.map((o) => (
           <Pressable key={o.id} onPress={() => { setSort(o.id); setCompat(false); }} style={[styles.chip, !compat && sort === o.id && styles.chipOn]}>
-            <Text style={styles.chipText}>{o.label}</Text>
+            <Text style={styles.chipText}>{t(o.label)}</Text>
           </Pressable>
         ))}
         {ref && (
           <Pressable onPress={() => setCompat((c) => !c)} style={[styles.chip, compat && { borderColor: '#4ade80', backgroundColor: '#4ade8022' }]}>
             <Text style={styles.chipText}>
-              ✓ Mixe avec {target === 'A' ? 'B' : 'A'} ({ref.bpm.toFixed(0)}
+              {t('lib.mixesWith', { deck: target === 'A' ? 'B' : 'A' })} ({ref.bpm.toFixed(0)}
               {ref.key ? ` · ${ref.key}` : ''})
             </Text>
           </Pressable>
@@ -128,10 +132,10 @@ function LocalTab({ target, tracks, onImport, onPick }: { target: DeckId; tracks
         ListEmptyComponent={
           <Text style={styles.empty}>
             {local.length === 0
-              ? "Aucun morceau pour l'instant. Importe des fichiers audio (MP3, WAV, AAC, FLAC…) ou garde des morceaux de l’onglet En ligne avec +."
+              ? t('lib.emptyNone')
               : compat
-                ? 'Aucun morceau compatible avec l’autre deck.'
-                : 'Aucun résultat.'}
+                ? t('lib.emptyCompat')
+                : t('lib.emptyResults')}
           </Text>
         }
         renderItem={({ item }) => (
@@ -156,6 +160,8 @@ function LocalTab({ target, tracks, onImport, onPick }: { target: DeckId; tracks
               hitSlop={8}
               style={[styles.queueBtn, queue.includes(item.id) && { borderColor: colors.play }]}
               onPress={() => (queue.includes(item.id) ? dequeue(item.id) : enqueue(item.id))}
+              accessibilityRole="button"
+              accessibilityLabel={queue.includes(item.id) ? t('a11y.queueRemove', { n: queue.indexOf(item.id) + 1 }) : t('a11y.queueAdd')}
             >
               <Text style={[styles.queueText, queue.includes(item.id) && { color: colors.play }]}>
                 {queue.includes(item.id) ? queue.indexOf(item.id) + 1 : '+'}
@@ -170,12 +176,12 @@ function LocalTab({ target, tracks, onImport, onPick }: { target: DeckId; tracks
         <View style={styles.analysing}>
           <ActivityIndicator size="small" color={colors.dim} />
           <Text style={styles.rowSub} numberOfLines={1}>
-            Analyse BPM / tonalité : {pending} restant{pending > 1 ? 's' : ''}
-            {analysing ? ` · ${local.find((t) => t.id === analysing)?.title ?? ''}` : ''}
+            {t('lib.analysing', { n: pending })}
+            {analysing ? ` · ${local.find((x) => x.id === analysing)?.title ?? ''}` : ''}
           </Text>
         </View>
       )}
-      {local.length > 0 && <Text style={[styles.rowSub, { textAlign: 'center' }]}>Appui long pour retirer · ✓ = déjà joué · + = file d’attente de l’AUTO DJ</Text>}
+      {local.length > 0 && <Text style={[styles.rowSub, { textAlign: 'center' }]}>{t('lib.footer')}</Text>}
     </View>
   );
 }
@@ -198,10 +204,10 @@ const styles = StyleSheet.create({
   searchRow: { flexDirection: 'row', gap: 8 },
   input: { flex: 1, backgroundColor: colors.panel, color: colors.text, borderRadius: 8, paddingHorizontal: 12, height: 44 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  chip: { paddingHorizontal: 10, height: 30, borderRadius: 15, borderWidth: 1, borderColor: colors.panelHi, justifyContent: 'center' },
+  chip: { paddingHorizontal: 12, height: 36, borderRadius: 18, borderWidth: 1, borderColor: colors.panelHi, justifyContent: 'center' },
   chipOn: { backgroundColor: colors.panelHi, borderColor: colors.dim },
   chipText: { color: colors.text, fontSize: 12, fontWeight: '600' },
-  queueBtn: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: colors.panelHi, alignItems: 'center', justifyContent: 'center' },
+  queueBtn: { width: 36, height: 36, borderRadius: 18, borderWidth: 1, borderColor: colors.panelHi, alignItems: 'center', justifyContent: 'center' },
   queueText: { color: colors.text, fontWeight: '800', fontSize: 12 },
   analysing: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   trackRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.panelHi },
