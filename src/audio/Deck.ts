@@ -257,16 +257,19 @@ export class Deck {
   async load(track: TrackInfo, cached?: TrackAnalysis | null): Promise<void> {
     const token = ++this.loadToken;
     this.cancelBrake();
+    if (this.playing) this.anchorPos = this.position;
     this.stopSource();
     this.playing = false;
-    this.anchorPos = 0;
-    this.loop = null;
-    this.hotCues = Array(HOT_CUES).fill(null);
     const buffer = await this.ctx.decodeAudioData(
       track.uri,
       track.headers ? { headers: track.headers } : undefined,
     );
     if (token !== this.loadToken) return; // a newer load won
+    // Only now: if the file can't be read, the current track keeps its
+    // position, loop and hot cues (which would otherwise be saved as erased).
+    this.anchorPos = 0;
+    this.loop = null;
+    this.hotCues = Array(HOT_CUES).fill(null);
 
     const channels: Float32Array[] = [];
     for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
