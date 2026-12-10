@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import type { ExternalTrack } from './matching';
 import type { ImportedPlaylist, PlaylistSummary } from './playlists';
 
@@ -7,6 +8,17 @@ import type { ImportedPlaylist, PlaylistSummary } from './playlists';
  * to SoundCloud for playback.
  */
 const API = 'https://api.deezer.com';
+/**
+ * api.deezer.com has no CORS headers: the web build goes through api/deezer.js
+ * (Vercel). Phones call Deezer directly. EXPO_PUBLIC_DEEZER_PROXY overrides it.
+ */
+const PROXY = process.env.EXPO_PUBLIC_DEEZER_PROXY || (Platform.OS === 'web' ? '/api/deezer' : '');
+
+function viaProxy(url: string): string {
+  const full = url.startsWith('http') ? url : `${API}${url}`;
+  if (!PROXY) return full;
+  return `${PROXY}?path=${encodeURIComponent(full.slice(API.length))}`;
+}
 
 interface DzTrack {
   title: string;
@@ -21,9 +33,15 @@ interface DzPage<T> {
 }
 
 async function get<T>(url: string): Promise<T> {
-  const res = await fetch(url.startsWith('http') ? url : `${API}${url}`);
+  const res = await fetch(viaProxy(url));
+  if (res.status === 404 && PROXY) throw new Error("Le relais Deezer n'est pas joignable (il n'existe que sur la version en ligne, pas en local)");
   if (!res.ok) throw new Error(`Deezer ${res.status}`);
-  const json = await res.json();
+  let json: any;
+  try {
+    json = await res.json();
+  } catch {
+    throw new Error(PROXY ? "Le relais Deezer n'est pas joignable (il n'existe que sur la version en ligne, pas en local)" : 'Réponse Deezer illisible');
+  }
   if (json?.error) throw new Error(`Deezer : ${json.error.message ?? 'erreur'}`);
   return json as T;
 }
@@ -47,8 +65,13 @@ export async function parseDeezerLink(input: string): Promise<{ kind: 'playlist'
   let s = input.trim();
   if (/^\d+$/.test(s)) return { kind: 'playlist', id: s };
   if (/link\.deezer\.com|deezer\.page\.link/.test(s)) {
-    const res = await fetch(s, { method: 'GET' });
-    s = res.url;
+    if (PROXY) {
+      const r = await fetch(`${PROXY}?resolve=${encodeURIComponent(s)}`);
+      if (r.ok) s = ((await r.json()) as { url: string }).url;
+    } else {
+      const res = await fetch(s, { method: 'GET' });
+      s = res.url;
+    }
   }
   const m = s.match(/deezer\.com\/(?:[a-z]{2}\/)?(playlist|profile)\/(\d+)/);
   return m ? { kind: m[1] as 'playlist' | 'profile', id: m[2] } : null;

@@ -40,3 +40,30 @@ test('bestMatch rejects unrelated tracks', () => {
 test('searchQuery uses main artist only', () => {
   assert.equal(searchQuery({ title: 'Song (feat. B)', artist: 'A, C', durationSec: 0 }), 'A Song');
 });
+
+test('same ISRC wins even with a messy title', async () => {
+  const { matchScore: ms } = await import('./matching.ts');
+  assert.equal(ms({ ...want, isrc: 'GB-DUW-00-00059' }, { title: 'track 01', artist: 'x', durationSec: 0, isrc: 'gbduw0000059' }), 1);
+});
+
+test('interleave alternates sources and drops duplicates', async () => {
+  const { interleave } = await import('./matching.ts');
+  const a = [
+    { title: 'One', artist: 'X', durationSec: 100 },
+    { title: 'Two', artist: 'X', durationSec: 100 },
+  ];
+  const b = [
+    { title: 'one', artist: 'x', durationSec: 101 },
+    { title: 'Three', artist: 'Y', durationSec: 100 },
+  ];
+  assert.deepEqual(
+    interleave([a, b]).map((t) => t.title),
+    ['One', 'Two', 'Three'],
+  );
+});
+
+test('extended / original mix count as the same track', async () => {
+  const { matchScore: ms, MATCH_THRESHOLD } = await import('./matching.ts');
+  const w = { title: 'Night Drive', artist: 'Lumen', durationSec: 0 };
+  assert.ok(ms(w, { title: 'Night Drive (Extended Mix)', artist: 'Lumen', durationSec: 372 }) >= MATCH_THRESHOLD);
+});

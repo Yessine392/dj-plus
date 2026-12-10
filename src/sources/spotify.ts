@@ -82,11 +82,18 @@ async function token(): Promise<string> {
   return tokens.access_token;
 }
 
+/**
+ * Since February 2026, development-mode apps only get the content of playlists the
+ * user owns or collaborates on. Others return metadata only (or 403).
+ */
+export const NOT_OWNED =
+  "Spotify ne donne le contenu que de tes propres playlists. Astuce : dans Spotify, sélectionne tous les titres (Ctrl/Cmd+A) → Ajouter à une playlist → Nouvelle playlist, puis recharge. Ou exporte-la en CSV (exportify.app) et colle-la dans « Coller une liste ».";
+
 async function get<T>(url: string): Promise<T> {
   const res = await fetch(url.startsWith('http') ? url : `${API}${url}`, {
     headers: { Authorization: `Bearer ${await token()}` },
   });
-  if (res.status === 403) throw new Error("Spotify refuse l'accès (compte non autorisé sur l'app, ou playlist dont tu n'es pas propriétaire)");
+  if (res.status === 403) throw new Error(NOT_OWNED);
   if (!res.ok) throw new Error(`Spotify ${res.status}`);
   return res.json() as Promise<T>;
 }
@@ -126,12 +133,45 @@ const toExternal = (t: SpTrack): ExternalTrack => ({
   isrc: t.external_ids?.isrc,
 });
 
+interface SpPlaylist {
+  id: string;
+  name: string;
+  owner?: { id: string };
+  collaborative?: boolean;
+  items?: { total: number };
+  tracks?: { total: number };
+}
+
+let meId: string | null = null;
+async function myId(): Promise<string | null> {
+  if (!meId) meId = (await get<{ id: string }>('/me').catch(() => null))?.id ?? null;
+  return meId;
+}
+
+const toSummary = (p: SpPlaylist, me: string | null): PlaylistSummary => ({
+  service: 'spotify',
+  id: p.id,
+  name: p.name,
+  count: p.items?.total ?? p.tracks?.total,
+  owned: !me || p.owner?.id === me || !!p.collaborative,
+});
+
 export async function spotifyPlaylists(): Promise<PlaylistSummary[]> {
-  const items = await all<{ id: string; name: string; items?: { total: number }; tracks?: { total: number } }>('/me/playlists?limit=50', 500);
-  return [
-    { service: 'spotify', id: 'liked', name: 'Titres likés', count: undefined },
-    ...items.map((p) => ({ service: 'spotify' as const, id: p.id, name: p.name, count: p.items?.total ?? p.tracks?.total })),
-  ];
+  const [items, me] = await Promise.all([all<SpPlaylist>('/me/playlists?limit=50', 500), myId()]);
+  return [{ service: 'spotify', id: 'liked', name: 'Titres likés', owned: true }, ...items.map((p) => toSummary(p, me))];
+}
+
+/** open.spotify.com/playlist/ID (with or without /intl-fr/), spotify:playlist:ID, or a bare id. */
+export function parseSpotifyLink(input: string): string | null {
+  const s = input.trim();
+  const m = s.match(/(?:open\.spotify\.com\/(?:intl-[a-z-]+\/)?playlist\/|spotify:playlist:)([A-Za-z0-9]{22})/);
+  if (m) return m[1];
+  return /^[A-Za-z0-9]{22}$/.test(s) ? s : null;
+}
+
+export async function spotifyPlaylistSummary(id: string): Promise<PlaylistSummary> {
+  const [p, me] = await Promise.all([get<SpPlaylist>(`/playlists/${id}?fields=id,name,owner(id),collaborative,items(total),tracks(total)`), myId()]);
+  return toSummary(p, me);
 }
 
 export async function spotifyPlaylist(summary: PlaylistSummary): Promise<ImportedPlaylist> {
@@ -141,6 +181,7 @@ export async function spotifyPlaylist(summary: PlaylistSummary): Promise<Importe
   } else {
     entries = await all<SpEntry>(`/playlists/${summary.id}/items?limit=50&additional_types=track`);
   }
+  if (summary.id !== 'liked' && !entries.length && summary.owned === false) throw new Error(NOT_OWNED);
   const tracks = entries
     .map((e) => e.item ?? e.track)
     .filter((t): t is SpTrack => !!t && (t.type === undefined || t.type === 'track'))
