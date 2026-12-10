@@ -89,9 +89,15 @@ Sans ces variables, le site fonctionne avec les fichiers audio importés.
 ## Tests
 
 ```bash
-npm test          # BPM, waveform, crossfader, correspondance des morceaux
-npm run typecheck
+npm test                              # tests unitaires : BPM, tonalité, waveform, crossfader, MIDI…
+npm run typecheck                     # appli + tests unitaires + tests E2E
+npm run lint                          # ESLint (npx expo lint)
+npm run build:web && npm run test:e2e # tests de bout en bout Playwright (téléphone + ordinateur)
 ```
+
+Les tests de bout en bout (`e2e/`) tournent sur la version web avec des morceaux WAV générés à la volée : import, analyse BPM/tonalité, lecture, SYNC, hot cues, AUTO DJ, bibliothèque conservée au rechargement. Ils échouent aussi si la page affiche une erreur JavaScript. En local, Playwright a besoin de Chromium : `npx playwright install chromium`.
+
+La CI GitHub Actions (`.github/workflows/ci.yml`) lance tout cela à chaque pull request et à chaque push sur `main`. En cas d'échec des tests E2E, le rapport Playwright (captures, traces) est téléchargeable depuis la page du run.
 
 ## Structure
 
