@@ -1,23 +1,13 @@
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { useApp } from '../store';
 import { DeckPanel } from '../ui/DeckPanel';
-import { Slider } from '../ui/Slider';
+import { AutoDjBar, CrossfaderBar, PhaseMeter, SAMPLER_HINT, SamplerPanel } from '../ui/MasterPanel';
+import { useApp } from '../store';
 import { colors } from '../ui/theme';
 
 export function MixerScreen() {
-  const crossfader = useApp((s) => s.crossfader);
-  const setCrossfader = useApp((s) => s.setCrossfader);
   const { width } = useWindowDimensions();
-  const xfade = (
-      <View style={styles.xfade}>
-        <Text style={[styles.label, { color: colors.deckA }]}>A</Text>
-        <View style={{ flex: 1 }}>
-          <Slider value={crossfader} min={-1} max={1} resetValue={0} onChange={setCrossfader} />
-        </View>
-        <Text style={[styles.label, { color: colors.deckB }]}>B</Text>
-      </View>
-  );
-  // Tablets and desktop browsers: decks side by side, crossfader underneath.
+  const compact = useApp((s) => s.compact);
+  // Tablets and desktop browsers: decks side by side, crossfader and sampler underneath.
   if (width >= 900) {
     return (
       <ScrollView contentContainerStyle={styles.wrap}>
@@ -29,21 +19,30 @@ export function MixerScreen() {
             <DeckPanel id="B" />
           </View>
         </View>
-        <View style={{ alignSelf: 'center', width: 480 }}>{xfade}</View>
+        <View style={{ alignSelf: 'center', width: 560, gap: 10 }}>
+          <PhaseMeter />
+          <CrossfaderBar />
+          <AutoDjBar />
+          {!compact && <SamplerPanel />}
+          {!compact && <Text style={styles.hint}>{SAMPLER_HINT}</Text>}
+        </View>
       </ScrollView>
     );
   }
   return (
     <ScrollView contentContainerStyle={styles.wrap}>
       <DeckPanel id="A" />
-      {xfade}
+      <PhaseMeter />
+      <CrossfaderBar />
+      <AutoDjBar />
       <DeckPanel id="B" />
+      {!compact && <SamplerPanel />}
+      {!compact && <Text style={styles.hint}>{SAMPLER_HINT}</Text>}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   wrap: { padding: 10, gap: 10 },
-  xfade: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12 },
-  label: { fontWeight: '800', fontSize: 16 },
+  hint: { color: colors.dim, fontSize: 10, textAlign: 'center' },
 });

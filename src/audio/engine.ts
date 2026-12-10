@@ -3,6 +3,7 @@ import { AudioContext } from 'react-native-audio-api';
 import type { GainNode } from 'react-native-audio-api';
 import { crossfadeGains } from './analysis';
 import { Deck, DeckId } from './Deck';
+import { Sampler } from './sampler';
 
 /** Owns the audio context, both decks and the master section. */
 class MixerEngine {
@@ -10,6 +11,8 @@ class MixerEngine {
   private master: GainNode | null = null;
   private decks: Partial<Record<DeckId, Deck>> = {};
   private crossfader = 0;
+  private _sampler: Sampler | null = null;
+  masterVolume = 1;
 
   private ensure() {
     if (!this.ctx) {
@@ -18,6 +21,8 @@ class MixerEngine {
       this.master.connect(this.ctx.destination);
       this.decks.A = new Deck('A', this.ctx, this.master);
       this.decks.B = new Deck('B', this.ctx, this.master);
+      this._sampler = new Sampler(this.ctx, this.master);
+      this.master.gain.value = this.masterVolume;
       this.setCrossfader(this.crossfader);
     }
     return this.ctx;
@@ -26,6 +31,17 @@ class MixerEngine {
   deck(id: DeckId): Deck {
     this.ensure();
     return this.decks[id]!;
+  }
+
+  get sampler(): Sampler {
+    this.ensure();
+    return this._sampler!;
+  }
+
+  /** Decodes a file without loading it on a deck (background library analysis). */
+  async decode(uri: string, headers?: Record<string, string>) {
+    const ctx = this.ensure();
+    return ctx.decodeAudioData(uri, headers ? { headers } : undefined);
   }
 
   other(id: DeckId): Deck {
@@ -98,8 +114,9 @@ class MixerEngine {
   }
 
   setMasterVolume(v: number) {
+    this.masterVolume = v;
     this.ensure();
-    this.master!.gain.value = v;
+    this.master!.gain.value = v * v;
   }
 }
 

@@ -11,3 +11,14 @@ export const colors = {
   danger: '#f87171',
 };
 export const deckColor = (id: 'A' | 'B') => (id === 'A' ? colors.deckA : colors.deckB);
+
+/** Colours for harmonic compatibility (Camelot wheel). */
+export const harmonyColors = {
+  perfect: '#4ade80',
+  compatible: '#4ade80',
+  energy: '#fbbf24',
+  clash: '#f87171',
+} as const;
+
+/** 3-band waveform palette: lows in the deck colour, mids amber, highs white. */
+export const bandColors = { mid: '#fbbf24', high: '#f8fafc' } as const;

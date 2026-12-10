@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import type { TrackInfo } from '../audio/Deck';
+import type { DeckId, TrackInfo } from '../audio/Deck';
 import { pickLocalTracks } from '../sources/local';
 import * as sc from '../sources/soundcloud';
 import { useApp } from '../store';
 import { PlaylistsTab } from './PlaylistsTab';
 import { colors, deckColor } from '../ui/theme';
+import { KeyBadge } from '../ui/KeyBadge';
+import { engine } from '../audio/engine';
+import { queryLibrary, type SortBy } from '../library/query';
 
 type Tab = 'local' | 'soundcloud' | 'playlists';
 
@@ -42,17 +45,12 @@ export function LibraryScreen() {
         ))}
       </View>
       {tab === 'local' ? (
-        <>
-          <Pressable style={styles.action} onPress={async () => addToLibrary(await pickLocalTracks())}>
-            <Text style={styles.actionText}>+ Importer des fichiers audio</Text>
-          </Pressable>
-          <FlatList
-            data={library.filter((t) => t.source === 'local')}
-            keyExtractor={(t) => t.id}
-            ListEmptyComponent={<Text style={styles.empty}>Aucun morceau importé pour l'instant.</Text>}
-            renderItem={({ item }) => <Row title={item.title} subtitle={item.artist} onPress={() => load(item)} />}
-          />
-        </>
+        <LocalTab
+          target={target}
+          tracks={library}
+          onImport={async () => addToLibrary(await pickLocalTracks())}
+          onPick={load}
+        />
       ) : tab === 'soundcloud' ? (
         <SoundCloudTab onPick={load} />
       ) : (
@@ -135,6 +133,119 @@ function SoundCloudTab({ onPick }: { onPick: (t: TrackInfo) => void }) {
   );
 }
 
+const SORTS: { id: SortBy; label: string }[] = [
+  { id: 'added', label: 'Récents' },
+  { id: 'title', label: 'Titre' },
+  { id: 'bpm', label: 'BPM' },
+  { id: 'key', label: 'Tonalité' },
+];
+
+/** The user's own files: search, sort, and "what mixes with the other deck". */
+function LocalTab({ target, tracks, onImport, onPick }: { target: DeckId; tracks: TrackInfo[]; onImport: () => void; onPick: (t: TrackInfo) => void }) {
+  const analysis = useApp((s) => s.analysis);
+  const played = useApp((s) => s.played);
+  const analysing = useApp((s) => s.analysing);
+  const remove = useApp((s) => s.removeFromLibrary);
+  const queue = useApp((s) => s.queue);
+  const enqueue = useApp((s) => s.enqueue);
+  const dequeue = useApp((s) => s.dequeue);
+  const [q, setQ] = useState('');
+  const [sort, setSort] = useState<SortBy>('added');
+  const other = engine.other(target);
+  const ref = other.track && other.bpm > 0 ? { bpm: other.currentBpm, key: other.currentKey } : null;
+  const [compat, setCompat] = useState(false);
+  const local = tracks.filter((t) => t.source === 'local');
+  const items = queryLibrary(
+    local.map((t) => ({ ...t, bpm: analysis[t.id]?.bpm, key: analysis[t.id]?.key })),
+    { q, sort, compatibleWith: compat && ref ? ref : null },
+  );
+  // When looking for the next track, the ones already played go to the bottom.
+  if (compat) items.sort((a, b) => Number(!!played[a.id]) - Number(!!played[b.id]));
+  const pending = local.filter((t) => !analysis[t.id]).length;
+
+  return (
+    <View style={{ flex: 1, gap: 8 }}>
+      <View style={styles.searchRow}>
+        <TextInput
+          value={q}
+          onChangeText={setQ}
+          placeholder={`Rechercher parmi ${local.length} morceau${local.length > 1 ? 'x' : ''}…`}
+          placeholderTextColor={colors.dim}
+          style={styles.input}
+        />
+        <Pressable style={styles.smallBtn} onPress={onImport}>
+          <Text style={styles.tabText}>+ Importer</Text>
+        </Pressable>
+      </View>
+      <View style={styles.chips}>
+        {SORTS.map((o) => (
+          <Pressable key={o.id} onPress={() => { setSort(o.id); setCompat(false); }} style={[styles.chip, !compat && sort === o.id && styles.chipOn]}>
+            <Text style={styles.chipText}>{o.label}</Text>
+          </Pressable>
+        ))}
+        {ref && (
+          <Pressable onPress={() => setCompat((c) => !c)} style={[styles.chip, compat && { borderColor: '#4ade80', backgroundColor: '#4ade8022' }]}>
+            <Text style={styles.chipText}>
+              ✓ Mixe avec {target === 'A' ? 'B' : 'A'} ({ref.bpm.toFixed(0)}
+              {ref.key ? ` · ${ref.key}` : ''})
+            </Text>
+          </Pressable>
+        )}
+      </View>
+      {pending > 0 && (
+        <View style={styles.analysing}>
+          <ActivityIndicator size="small" color={colors.dim} />
+          <Text style={styles.rowSub} numberOfLines={1}>
+            Analyse BPM / tonalité : {pending} restant{pending > 1 ? 's' : ''}
+            {analysing ? ` · ${local.find((t) => t.id === analysing)?.title ?? ''}` : ''}
+          </Text>
+        </View>
+      )}
+      <FlatList
+        data={items}
+        keyExtractor={(t) => t.id}
+        keyboardShouldPersistTaps="handled"
+        ListEmptyComponent={
+          <Text style={styles.empty}>
+            {local.length === 0
+              ? "Aucun morceau importé pour l'instant. Importe des fichiers audio (MP3, WAV, AAC, FLAC…)."
+              : compat
+                ? 'Aucun morceau compatible avec l’autre deck.'
+                : 'Aucun résultat.'}
+          </Text>
+        }
+        renderItem={({ item }) => (
+          <Pressable style={styles.trackRow} onPress={() => onPick(item)} onLongPress={() => remove(item.id)} delayLongPress={700}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.rowTitle, played[item.id] && { color: colors.dim }]} numberOfLines={1}>
+                {played[item.id] ? '✓ ' : ''}
+                {item.title}
+              </Text>
+              {!!item.artist && (
+                <Text style={styles.rowSub} numberOfLines={1}>
+                  {item.artist}
+                </Text>
+              )}
+            </View>
+            <Text style={styles.bpm}>{item.bpm ? item.bpm.toFixed(0) : analysis[item.id] ? '—' : '…'}</Text>
+            <KeyBadge code={item.key ?? null} against={ref?.key} showName={false} size="sm" />
+            <Pressable
+              hitSlop={8}
+              style={[styles.queueBtn, queue.includes(item.id) && { borderColor: colors.play }]}
+              onPress={() => (queue.includes(item.id) ? dequeue(item.id) : enqueue(item.id))}
+            >
+              <Text style={[styles.queueText, queue.includes(item.id) && { color: colors.play }]}>
+                {queue.includes(item.id) ? queue.indexOf(item.id) + 1 : '+'}
+              </Text>
+            </Pressable>
+          </Pressable>
+        )}
+      />
+      {local.length > 0 && <Text style={[styles.rowSub, { textAlign: 'center' }]}>Appui long pour retirer · ✓ = déjà joué · + = file d’attente de l’AUTO DJ</Text>}
+    </View>
+  );
+}
+
 function Row({ title, subtitle, onPress }: { title: string; subtitle?: string; onPress: () => void }) {
   return (
     <Pressable style={styles.row} onPress={onPress}>
@@ -167,5 +278,14 @@ const styles = StyleSheet.create({
   rowSub: { color: colors.dim, fontSize: 12, marginTop: 2 },
   searchRow: { flexDirection: 'row', gap: 8 },
   input: { flex: 1, backgroundColor: colors.panel, color: colors.text, borderRadius: 8, paddingHorizontal: 12, height: 44 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  chip: { paddingHorizontal: 10, height: 30, borderRadius: 15, borderWidth: 1, borderColor: colors.panelHi, justifyContent: 'center' },
+  chipOn: { backgroundColor: colors.panelHi, borderColor: colors.dim },
+  chipText: { color: colors.text, fontSize: 12, fontWeight: '600' },
+  queueBtn: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: colors.panelHi, alignItems: 'center', justifyContent: 'center' },
+  queueText: { color: colors.text, fontWeight: '800', fontSize: 12 },
+  analysing: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  trackRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.panelHi },
+  bpm: { color: colors.text, fontVariant: ['tabular-nums'], fontWeight: '700', width: 34, textAlign: 'right' },
   smallBtn: { paddingHorizontal: 12, borderRadius: 8, backgroundColor: colors.panelHi, justifyContent: 'center' },
 });

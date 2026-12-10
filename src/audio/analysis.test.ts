@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computeWaveform, crossfadeGains, detectBpm, syncRate, formatTime, toMono } from './analysis.ts';
+import { autoGainDb, computeBands, computeWaveform, crossfadeGains, detectBpm, poolBands, syncRate, formatTime, toMono } from './analysis.ts';
 
 function clickTrack(bpm: number, seconds: number, sr = 44100): Float32Array {
   const out = new Float32Array(seconds * sr);
@@ -20,6 +20,18 @@ for (const bpm of [90, 120, 128, 140, 174]) {
     assert.ok(Math.abs(r.bpm - bpm) < 1, `expected ~${bpm}, got ${r.bpm}`);
   });
 }
+
+for (const bpm of [124, 126, 128, 172]) {
+  test(`detectBpm is precise for ${bpm} BPM`, () => {
+    const r = detectBpm(clickTrack(bpm, 60), 44100);
+    assert.ok(Math.abs(r.bpm - bpm) <= 0.1, `expected ${bpm}, got ${r.bpm}`);
+  });
+}
+
+test('detectBpm keeps fractional tempos', () => {
+  const r = detectBpm(clickTrack(122.5, 60), 44100);
+  assert.ok(Math.abs(r.bpm - 122.5) <= 0.15, `got ${r.bpm}`);
+});
 
 test('detectBpm returns beat phase close to first click', () => {
   const r = detectBpm(clickTrack(120, 30), 44100);
@@ -52,4 +64,32 @@ test('syncRate and formatTime', () => {
 
 test('toMono averages channels', () => {
   assert.deepEqual(Array.from(toMono([Float32Array.from([1, 0]), Float32Array.from([0, 1])])), [0.5, 0.5]);
+});
+
+test('computeBands separates lows from highs', () => {
+  const sr = 44100;
+  const n = sr * 2;
+  const s = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    // First second: 60 Hz bass; second second: 6 kHz hiss.
+    s[i] = t < 1 ? 0.8 * Math.sin(2 * Math.PI * 60 * t) : 0.8 * Math.sin(2 * Math.PI * 6000 * t);
+  }
+  const b = computeBands(s, sr, 10);
+  assert.equal(b.low.length, 20);
+  assert.ok(b.low[5] > 0.5 && b.high[5] < 0.1, `bass bin low=${b.low[5]} high=${b.high[5]}`);
+  assert.ok(b.high[15] > 0.5 && b.low[15] < 0.1, `hiss bin low=${b.low[15]} high=${b.high[15]}`);
+  const p = poolBands(b, 2);
+  assert.ok(p.low[0] > p.low[1] && p.high[1] > p.high[0]);
+});
+
+test('autoGainDb brings quiet and loud tracks to the same level', () => {
+  const sr = 8000;
+  const tone = (amp: number) => Float32Array.from({ length: sr * 4 }, (_, i) => amp * Math.sin(i * 0.1));
+  const quiet = autoGainDb(tone(0.1), sr);
+  const loud = autoGainDb(tone(0.5), sr);
+  assert.ok(quiet > loud, `${quiet} ${loud}`);
+  assert.ok(Math.abs(quiet - loud - 20 * Math.log10(5)) < 0.3, `${quiet} ${loud}`);
+  assert.equal(autoGainDb(new Float32Array(sr * 2), sr), 0);
+  assert.equal(autoGainDb(tone(0.001), sr), 12);
 });
