@@ -3,6 +3,7 @@ import { DeckPanel } from '../ui/DeckPanel';
 import { AutoDjBar, CrossfaderBar, PhaseMeter, SamplerPanel } from '../ui/MasterPanel';
 import { useSettings } from '../settings';
 import { HeadphonePanel } from '../ui/HeadphonePanel';
+import { CompanionBar } from '../ui/ai/CompanionBar';
 
 /** Width of the mixer column between the decks on phones held sideways. */
 const CENTER = 190;
@@ -35,6 +36,7 @@ export function MixerScreen() {
         <View style={{ alignSelf: 'center', width: 560, gap: 10 }}>
           <PhaseMeter />
           <CrossfaderBar />
+          <CompanionBar />
           <AutoDjBar />
           <HeadphonePanel />
           {!compact && <SamplerPanel />}
@@ -56,6 +58,7 @@ export function MixerScreen() {
           <View style={{ width: CENTER, gap: 10, paddingTop: 4 }}>
             <PhaseMeter />
             <CrossfaderBar stacked />
+            <CompanionBar />
             <AutoDjBar />
             <HeadphonePanel />
             {!compact && <SamplerPanel />}
@@ -73,6 +76,7 @@ export function MixerScreen() {
       <DeckPanel id="A" layout="tabs" narrow={width < 350} />
       <PhaseMeter />
       <CrossfaderBar />
+      <CompanionBar />
       <AutoDjBar />
       <DeckPanel id="B" layout="tabs" narrow={width < 350} />
       <HeadphonePanel />

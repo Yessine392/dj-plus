@@ -1,6 +1,7 @@
 import type { Deck, DeckId, TrackInfo } from './audio/Deck';
 import { engine } from './audio/engine';
-import { pickNext } from './library/query';
+import { candidates, currentPlan, playedTracks, useCompanion } from './ai/companion';
+import { suggestNext } from './ai/suggest';
 import { useApp } from './store';
 
 /**
@@ -29,11 +30,19 @@ function nextTrackId(target: Deck | null, onDecks: Set<string>) {
   const s = useApp.getState();
   const queued = s.queue.find((id) => !onDecks.has(id) && !failed.has(id) && s.library.some((t) => t.id === id));
   if (queued) return queued;
-  const items = s.library
-    .map((t) => ({ ...t, bpm: s.analysis[t.id]?.bpm, key: s.analysis[t.id]?.key }));
+  // The companion's brain: harmony, tempo, and the energy direction chosen for the set.
   const exclude = new Set([...Object.keys(s.played), ...onDecks, ...failed]);
-  const ref = target?.track && target.bpm > 0 ? { bpm: target.currentBpm, key: target.currentKey } : null;
-  return pickNext(items, ref, exclude)?.id ?? null;
+  const ref = target?.track && target.bpm > 0 ? { bpm: target.currentBpm, key: target.currentKey, energy: target.energyInfo.energy, artist: target.track.artist } : null;
+  const played = playedTracks();
+  const [best] = suggestNext(candidates(), ref, {
+    exclude,
+    mode: useCompanion.getState().mode,
+    recentEnergy: played.map((p) => p.energy).filter((e): e is number => e !== undefined),
+    recentKeys: played.map((p) => p.key),
+    setMinutes: played.length ? (Date.now() - played[0].at) / 60000 : 0,
+    limit: 1,
+  });
+  return best?.id ?? null;
 }
 
 async function tick() {
@@ -74,16 +83,21 @@ async function tick() {
     return;
   }
 
-  // Time to mix: FADE_BEATS before the end of the live track.
+  // Time to mix: at the outro of the live track, or the planned length before its end.
   const beat = live.currentBpm > 0 ? 60 / live.currentBpm : 0.5;
-  if (next.track && !next.isPlaying && transitionTo !== next.track.id && live.remaining <= FADE_BEATS * beat + 0.5) {
+  const planned = currentPlan();
+  const plan = planned && planned.from === liveId ? planned.plan : null;
+  const beats = plan?.beats ?? FADE_BEATS;
+  const due = live.remaining <= beats * beat + 0.5 || (plan?.startAt != null && live.position >= plan.startAt);
+  if (next.track && !next.isPlaying && transitionTo !== next.track.id && due) {
     transitionTo = next.track.id;
+    if (plan?.keyShift) next.setKeyShift(plan.keyShift);
     next.syncTo(live);
     next.seek(next.cuePoint);
     next.play();
     next.syncTo(live); // phase-align now that both run
     s.touch(otherId);
-    if (!s.autoFade) s.startAutoFade();
+    if (!s.autoFade) s.startAutoFade(plan ? { beats: plan.beats, style: plan.style } : undefined);
   }
 }
 

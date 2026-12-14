@@ -136,6 +136,8 @@ export class Deck {
   firstBeat = 0;
   /** Camelot key of the original recording, null if unknown. */
   key: string | null = null;
+  /** Energy level, intro / outro points and energy curve of the loaded track (AI companion). */
+  energyInfo: Pick<TrackAnalysis, 'energy' | 'introEnd' | 'outroStart' | 'curve'> = {};
   cuePoint = 0;
   rate = 1;
   keyLock = true;
@@ -453,6 +455,7 @@ export class Deck {
       firstBeat: this.firstBeat,
       key: this.key,
       duration: this.duration,
+      ...this.energyInfo,
       cuePoint: this.cuePoint,
       hotCues: this.hotCues.some((c) => c !== null) ? [...this.hotCues] : undefined,
     };
@@ -482,9 +485,10 @@ export class Deck {
     this.buffer = null;
 
     // Waveforms, loudness and (if not cached) tempo/key are computed off the UI thread.
-    const f = await featuresOf(buffer, DETAIL_RATE, !cached);
+    // A track analysed before energy existed gets it now (its tempo and key are kept).
+    const f = await featuresOf(buffer, DETAIL_RATE, !cached || cached.energy === undefined);
     if (token !== this.loadToken) return;
-    const a: TrackAnalysis = cached ?? { ...f.beat!, duration: buffer.duration };
+    const a: TrackAnalysis = cached ? { ...energyFields(f.beat), ...cached } : { ...f.beat!, duration: buffer.duration };
     this.waveform = f.waveform;
     this.detail = f.detail;
 
@@ -494,6 +498,7 @@ export class Deck {
     this.bpm = a.bpm;
     this.firstBeat = a.firstBeat;
     this.key = a.key;
+    this.energyInfo = energyFields(a);
     this.taps = [];
     this.startedOnce = false;
     this.bands = f.bands;
@@ -1243,6 +1248,12 @@ export async function featuresOf(buffer: AudioBuffer, detailRate: number, withBe
   } catch {
     return analyseInBackground(monoOf(buffer), buffer.sampleRate, detailRate, withBeatKey);
   }
+}
+
+/** The energy part of an analysis (undefined fields are left out). */
+export function energyFields(a?: Partial<TrackAnalysis> | null): Pick<TrackAnalysis, 'energy' | 'introEnd' | 'outroStart' | 'curve'> {
+  if (!a || a.energy === undefined) return {};
+  return { energy: a.energy, introEnd: a.introEnd, outroStart: a.outroStart, curve: a.curve };
 }
 
 /** BPM, beat grid and key of a decoded track. */

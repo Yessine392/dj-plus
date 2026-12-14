@@ -9,6 +9,8 @@ export const colors = {
   cue: '#fbbf24',
   play: '#4ade80',
   danger: '#f87171',
+  /** AI companion accent. */
+  ai: '#a78bfa',
 };
 export const deckColor = (id: 'A' | 'B') => (id === 'A' ? colors.deckA : colors.deckB);
 

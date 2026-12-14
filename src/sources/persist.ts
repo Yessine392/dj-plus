@@ -8,6 +8,13 @@ export interface TrackAnalysis {
   firstBeat: number;
   key: string | null;
   duration?: number;
+  /** Energy 1..10 (see audio/energy.ts); absent for tracks analysed before it existed. */
+  energy?: number;
+  /** End of the intro / start of the outro, in seconds: best points to mix in and out. */
+  introEnd?: number;
+  outroStart?: number;
+  /** Relative energy curve (0..1 per segment of the track). */
+  curve?: number[];
   /** DJ-set markers, remembered per track. */
   cuePoint?: number;
   hotCues?: (number | null)[];

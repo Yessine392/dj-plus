@@ -135,7 +135,7 @@ test('l’AUTO DJ saute un fichier illisible et lance le morceau suivant', async
   await expect(page.getByText('Broken', { exact: true })).toBeVisible();
   await importTracks(page, [BEAT_120]);
   await expect(page.getByText(/Analyse BPM/)).toBeHidden();
-  await page.getByText('✕', { exact: true }).click();
+  await page.getByRole('button', { name: 'Fermer', exact: true }).click();
 
   await page.getByText('AUTO DJ', { exact: true }).click();
   await expect(deck(page, 'A').getByText('Beat 120', { exact: true })).toBeVisible();

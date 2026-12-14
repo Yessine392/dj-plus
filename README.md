@@ -101,6 +101,7 @@ Le dépôt contient `vercel.json` (build `expo export`, dossier `dist/`) et une 
 | `SOUNDCLOUD_CLIENT_ID` / `SOUNDCLOUD_CLIENT_SECRET` | utilisés uniquement par la fonction serveur |
 | `EXPO_PUBLIC_SPOTIFY_CLIENT_ID` | import des playlists Spotify |
 | `EXPO_PUBLIC_JAMENDO_CLIENT_ID` | source Jamendo (facultatif) |
+| `ANTHROPIC_API_KEY` | compagnon IA : conversation avec Claude, utilisée uniquement par `api/ai.js` (facultatif) |
 
 Audius et Deezer ne demandent aucune variable. `api/deezer.js` relaie l'API publique de Deezer pour la version web (lecture seule, chemins limités).
 
@@ -121,6 +122,14 @@ Les tests de bout en bout (`e2e/`) tournent sur la version web avec des morceaux
 
 La CI GitHub Actions (`.github/workflows/ci.yml`) lance tout cela à chaque pull request et à chaque push sur `main`. En cas d'échec des tests E2E, le rapport Playwright (captures, traces) est téléchargeable depuis la page du run.
 
+## Compagnon IA
+
+Bouton **✦ IA** en haut et barre violette sous le crossfader : le compagnon propose le meilleur morceau suivant
+(tonalité, tempo, énergie, direction du set), prévoit la transition (fondu, échange de basses, filtre, écho, coupe),
+donne des conseils en direct avec un bouton pour corriger, note le set, et pilote un AUTO DJ plus malin.
+Il fonctionne hors ligne ; avec `ANTHROPIC_API_KEY` dans Vercel, l'onglet Coach discute librement avec Claude.
+Détails : [docs/COMPAGNON-IA.md](docs/COMPAGNON-IA.md).
+
 ## Stems : comment et limites
 
 La séparation est faite **sur l'appareil, sans serveur ni téléchargement de modèle**, par traitement du signal (`src/audio/stems.ts`) :
@@ -138,6 +147,7 @@ au morceau d'origine : tout allumé, on entend le morceau tel quel.
 
 ```
 src/audio/      moteur : Deck (chaîne audio), engine (mixer), analysis (BPM, waveform), stems (séparation)
+src/ai/         compagnon IA : suggestions, transitions, coach, bilan, commandes, lien avec Claude (api/ai.js)
 src/sources/    fichiers locaux, sources en ligne (registry, Audius, SoundCloud, Jamendo), imports (Spotify, Deezer, texte), correspondance
 src/ui/         composants : deck, knobs, faders, waveform
 src/screens/    mixer, bibliothèque, mixes enregistrés
