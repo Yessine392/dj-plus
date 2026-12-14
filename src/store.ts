@@ -1,9 +1,10 @@
 import { create } from 'zustand';
-import { Deck, featuresOf, type DeckId, type TrackInfo } from './audio/Deck';
+import { Deck, energyFields, featuresOf, type DeckId, type TrackInfo } from './audio/Deck';
 import { loadErrorMessage } from './audio/errors';
 import { engine } from './audio/engine';
 import { resolvePlayable } from './sources/registry';
 import { stemTransitionLevels, type StemName } from './audio/stems';
+import { transitionCurve, type TransitionStyle } from './ai/transition';
 import { forgetTrack, loadPersisted, persistTrack, saveIndex, type TrackAnalysis } from './sources/persist';
 
 interface DeckUi {
@@ -64,12 +65,15 @@ interface AppState {
   saveDeckAnalysis: (deck: DeckId) => void;
   touch: (deck: DeckId) => void;
   setCrossfader: (x: number) => void;
-  startAutoFade: () => void;
+  /** Starts (or cancels) the AUTO transition; the companion passes its planned style and length. */
+  startAutoFade: (plan?: { beats?: number; style?: TransitionStyle }) => void;
 }
 
 const blank: DeckUi = { loading: false, error: null, version: 0 };
 
 let fadeRaf: ReturnType<typeof setTimeout> | null = null;
+/** Undoes the effects a styled transition put on the outgoing deck. */
+let fadeCleanup: (() => void) | null = null;
 const FULL: Record<StemName, number> = { vocals: 1, drums: 1, bass: 1, inst: 1 };
 /** Stem automation back to neutral on both decks (end or cancel of a stem transition). */
 function resetStemLevels() {
@@ -100,8 +104,12 @@ export const useApp = create<AppState>((set, get) => {
         const s = get();
         // Online tracks are analysed too (so the AUTO DJ can pick them), except
         // SoundCloud ones whose source isn't connected right now.
-        const next = s.library.find((t) => !s.analysis[t.id] && !skipped.has(t.id));
+        // New tracks first, then tracks analysed before energy detection existed.
+        const next =
+          s.library.find((t) => !s.analysis[t.id] && !skipped.has(t.id)) ??
+          s.library.find((t) => (s.analysis[t.id]?.bpm ?? 0) > 0 && s.analysis[t.id]?.energy === undefined && !skipped.has(t.id));
         if (!next) break;
+        const before = s.analysis[next.id];
         set({ analysing: next.id });
         try {
           const playable = await resolvePlayable(next).catch(() => null);
@@ -112,10 +120,13 @@ export const useApp = create<AppState>((set, get) => {
           const buf = await engine.decode(playable.uri, playable.headers);
           // Tempo and key are computed in a worker (web) or in small slices (native).
           const f = await featuresOf(buf, 1, true);
-          setAnalysis(next.id, { ...f.beat!, duration: buf.duration });
+          // An upgrade keeps the (possibly hand-corrected) tempo, key and markers.
+          const latest = get().analysis[next.id] ?? before;
+          setAnalysis(next.id, latest ? { ...latest, ...energyFields(f.beat) } : { ...f.beat!, duration: buf.duration });
         } catch {
           // Unreadable file: remember it so the queue doesn't loop on it.
-          setAnalysis(next.id, { bpm: 0, firstBeat: 0, key: null });
+          if (before) skipped.add(next.id);
+          else setAnalysis(next.id, { bpm: 0, firstBeat: 0, key: null });
         }
         await new Promise((r) => setTimeout(r, 30));
       }
@@ -237,30 +248,47 @@ export const useApp = create<AppState>((set, get) => {
       engine.setCrossfader(x);
       set({ crossfader: x });
     },
-    startAutoFade: () => {
+    startAutoFade: (plan) => {
       if (fadeRaf) {
         clearTimeout(fadeRaf);
         fadeRaf = null;
         resetStemLevels();
+        fadeCleanup?.();
         set({ autoFade: false });
         return;
       }
       const from = get().crossfader;
       const to = from <= 0 ? 1 : -1;
-      // Fade over 16 beats of the deck we are leaving (8 s if no tempo).
+      // Fade over 16 beats of the deck we are leaving (8 s if no tempo), or the planned length.
       const leaving = engine.deck(to > 0 ? 'A' : 'B');
       const bpm = leaving.isPlaying && leaving.currentBpm > 0 ? leaving.currentBpm : 0;
-      const ms = bpm ? (16 * 60000) / bpm : 8000;
+      const beats = plan?.beats ?? 16;
+      const ms = bpm ? (beats * 60000) / bpm : beats * 500;
       const incoming = engine.deck(to > 0 ? 'B' : 'A');
-      // Stem transition: only with stems ready on at least one side.
-      const stemMix = get().stemFade && (leaving.stemsReady || incoming.stemsReady);
+      const style: TransitionStyle = plan?.style ?? 'blend';
+      // Stem transition: only with stems ready on at least one side, for blends.
+      const stemMix = (style === 'blend' || style === 'bassSwap') && get().stemFade && (leaving.stemsReady || incoming.stemsReady);
+      const fx = style === 'echoOut' || style === 'filter';
+      const startFilter = leaving.filterAmount;
+      fadeCleanup = fx
+        ? () => {
+            fadeCleanup = null;
+            // The echo tail keeps ringing on its own; the filter goes back once the deck is out.
+            if (style === 'echoOut') leaving.setEcho(0);
+            if (style === 'filter') leaving.setFilter(startFilter);
+          }
+        : null;
       const t0 = Date.now();
       set({ autoFade: true });
       const step = () => {
         const k = Math.min(1, (Date.now() - t0) / ms);
-        // Ease in-out so the start and end of the blend are gentle.
-        const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
-        get().setCrossfader(from + (to - from) * e);
+        const c = transitionCurve(style, k);
+        get().setCrossfader(from + (to - from) * c.x);
+        if (style === 'echoOut') {
+          leaving.setEcho(c.echo);
+          if (c.stopOut && leaving.isPlaying) leaving.pause();
+        }
+        if (style === 'filter') leaving.setFilter(Math.max(startFilter, c.filter));
         if (stemMix) {
           const lv = stemTransitionLevels(k);
           // On top of the crossfader: bass swap at half-way, vocals never overlap.
@@ -271,6 +299,7 @@ export const useApp = create<AppState>((set, get) => {
         else {
           fadeRaf = null;
           resetStemLevels();
+          fadeCleanup?.();
           set({ autoFade: false });
         }
       };
@@ -278,4 +307,3 @@ export const useApp = create<AppState>((set, get) => {
     },
   };
 });
-

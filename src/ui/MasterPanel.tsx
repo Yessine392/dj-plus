@@ -3,6 +3,7 @@ import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { engine } from '../audio/engine';
 import { pickLocalTracks } from '../sources/local';
 import { useApp } from '../store';
+import { currentPlan } from '../ai/companion';
 import { Knob } from './Knob';
 import { Slider } from './Slider';
 import { colors, deckColor } from './theme';
@@ -39,7 +40,7 @@ export function CrossfaderBar({ stacked = false }: { stacked?: boolean }) {
   const auto = (
     <Pressable
       style={[styles.auto, autoFade && { backgroundColor: colors.cue }]}
-      onPress={startAutoFade}
+      onPress={() => startAutoFade()}
       accessibilityRole="button"
       accessibilityState={{ busy: autoFade }}
       accessibilityLabel={t('a11y.autoFade')}
@@ -153,13 +154,15 @@ export function AutoDjBar() {
   const next = engine.deck(nextId);
   const live = engine.deck(nextId === 'A' ? 'B' : 'A');
   const beat = live.currentBpm > 0 ? 60 / live.currentBpm : 0.5;
-  const mixIn = Math.max(0, live.remaining - 16 * beat);
+  const planned = currentPlan();
+  const plan = planned && planned.to === nextId ? planned.plan : null;
+  const mixIn = Math.max(0, Math.min(live.remaining - (plan?.beats ?? 16) * beat, plan?.startAt != null ? plan.startAt - live.position : Infinity));
   return (
     <HelpZone id="autodj" style={styles.autodj}>
       <Text style={[styles.autodjText, { color: colors.play, fontWeight: '800' }]}>AUTO DJ</Text>
       <Text style={styles.autodjText} numberOfLines={1}>
         {next.track && !next.isPlaying
-          ? `${t('autodj.next', { deck: nextId, title: next.track.title })}${next.currentKey ? ` · ${next.currentKey}` : ''}${next.bpm ? ` · ${next.bpm.toFixed(0)} BPM` : ''}${live.isPlaying ? t('autodj.mixIn', { s: Math.ceil(mixIn) }) : ''}`
+          ? `${t('autodj.next', { deck: nextId, title: next.track.title })}${next.currentKey ? ` · ${next.currentKey}` : ''}${next.bpm ? ` · ${next.bpm.toFixed(0)} BPM` : ''}${live.isPlaying ? t('autodj.mixIn', { s: Math.ceil(mixIn) }) : ''}${plan ? ` · ${t(`ai.plan.${plan.style}`)}` : ''}`
           : next.isPlaying && live.isPlaying
             ? t('autodj.transition')
             : t('autodj.choosing')}

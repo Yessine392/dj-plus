@@ -5,6 +5,7 @@
  */
 import { autoGainDb, computeBands, computeWaveform, detectBpm, poolBands, type Bands } from './analysis.ts';
 import { detectKey } from './key.ts';
+import { energyProfile } from './energy.ts';
 
 export interface TrackFeatures {
   waveform: Float32Array;
@@ -13,7 +14,7 @@ export interface TrackFeatures {
   overviewBands: Bands;
   autoGainDb: number;
   /** Present when tempo/key were requested. */
-  beat?: { bpm: number; firstBeat: number; key: string | null };
+  beat?: { bpm: number; firstBeat: number; key: string | null; energy: number; introEnd: number; outroStart: number; curve: number[] };
 }
 
 export const OVERVIEW_BINS = 800;
@@ -43,7 +44,9 @@ export function* analyseTrackSteps(
     const { bpm, firstBeat } = detectBpm(mono, sampleRate);
     yield;
     const { key } = detectKey(mono, sampleRate);
-    out.beat = { bpm, firstBeat, key };
+    yield;
+    const e = energyProfile(mono, sampleRate, bpm);
+    out.beat = { bpm, firstBeat, key, energy: e.energy, introEnd: e.introEnd, outroStart: e.outroStart, curve: e.curve };
   }
   return out;
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Bundles src/audio/{analysis,key,trackAnalysis}.ts into a classic Web Worker script
+ * Bundles src/audio/{analysis,key,energy,trackAnalysis}.ts into a classic Web Worker script
  * (public/analysis-worker.js) so the web app analyses tracks off the UI thread.
  * Metro has no worker support, and these files have no imports besides each other,
  * so a plain TypeScript transpile + concatenation is enough.
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const files = ['analysis.ts', 'key.ts', 'trackAnalysis.ts'];
+const files = ['analysis.ts', 'key.ts', 'energy.ts', 'trackAnalysis.ts'];
 const out = process.argv[2] ?? join(root, 'public', 'analysis-worker.js');
 
 export function buildWorkerSource() {

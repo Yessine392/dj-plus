@@ -10,6 +10,8 @@ import { MidiScreen } from './src/screens/MidiScreen';
 import { GuideScreen } from './src/screens/GuideScreen';
 import { TutorialScreen } from './src/screens/TutorialScreen';
 import { MixesScreen, stopPlayer } from './src/screens/MixesScreen';
+import { CompanionScreen } from './src/screens/CompanionScreen';
+import { useCompanion } from './src/ai/companion';
 import { recordingSeconds, useMixes } from './src/recording/recorder';
 import { MicBar } from './src/ui/MicBar';
 import { useMidi } from './src/midi/midi';
@@ -49,6 +51,7 @@ function Main() {
   useBackgroundAudio();
   useFileDrop();
   const mixes = useMixes();
+  const aiOpen = useCompanion((s) => s.open);
   useEffect(() => {
     void useSettings.getState().hydrate();
     void useApp.getState().hydrate().then(() => useMixes.getState().load());
@@ -124,6 +127,15 @@ function Main() {
             </Pressable>
           )}
           <RecordButton />
+          <Pressable
+            testID="ai-open"
+            style={[styles.pill, roomy ? null : styles.round, { borderColor: colors.ai }]}
+            onPress={() => useCompanion.getState().setOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel={t('ai.open')}
+          >
+            <Text style={[styles.pillText, { color: colors.ai, fontSize: roomy ? 13 : 17 }]}>{roomy ? '✦ IA' : '✦'}</Text>
+          </Pressable>
           <Pressable style={[styles.pill, styles.round]} onPress={() => settings.set({ menuOpen: true })} accessibilityRole="button" accessibilityLabel={t('a11y.menu')}>
             <Text style={[styles.pillText, { fontSize: 18, lineHeight: 20 }]}>☰</Text>
           </Pressable>
@@ -153,6 +165,9 @@ function Main() {
         }}
       >
         <SafeAreaView style={[styles.root, { paddingTop: 8 }]} edges={['top', 'bottom']}>{mixes.open && <MixesScreen />}</SafeAreaView>
+      </Modal>
+      <Modal visible={aiOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => useCompanion.getState().setOpen(false)}>
+        <SafeAreaView style={[styles.root, { paddingTop: 8 }]} edges={['top', 'bottom']}>{aiOpen && <CompanionScreen />}</SafeAreaView>
       </Modal>
       <Modal visible={midi.open} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => midi.setOpen(false)}>
         <SafeAreaView style={[styles.root, { paddingTop: 8 }]} edges={['top', 'bottom']}>{midi.open && <MidiScreen />}</SafeAreaView>
@@ -200,6 +215,7 @@ function AppMenu() {
       <Pressable style={styles.scrim} onPress={close} accessibilityRole="button" accessibilityLabel={t('common.close')}>
         <Pressable style={styles.menu} onPress={() => {}} accessibilityRole="menu" accessibilityViewIsModal>
           <Text style={styles.menuTitle}>{t('menu.title')}</Text>
+          {item(t('menu.ai'), () => useCompanion.getState().setOpen(true))}
           {item(t('menu.history'), () => useApp.getState().setHistoryOpen(true), played ? String(played) : undefined)}
           {midiSupported && item(t('menu.midi'), () => useMidi.getState().setOpen(true))}
           {mixes.supported && item(t('menu.mixes'), () => mixes.setOpen(true), mixes.mixes.length ? String(mixes.mixes.length) : undefined)}
